@@ -198,6 +198,14 @@ export default defineSchema({
     summary: v.string(),
   }).index("by_board_generation_card", ["boardId", "generation", "cardId"]).index("by_user", ["userId"]),
 
+  /** The same, every card on a board in one packed document, so the people list reads one row (model/cardChanges.ts). */
+  cardFaces: defineTable({
+    boardId: v.string(),
+    generation: v.number(),
+    /** Packed JSON: card id to its latest change. */
+    cards: v.bytes(),
+  }).index("by_board_generation", ["boardId", "generation"]),
+
   /** Stored text per board generation, history included, in bytes as stored (see model/limits.ts). */
   boardSizes: defineTable({
     boardId: v.string(),

@@ -11,7 +11,7 @@ import type { Doc } from "./_generated/dataModel";
 import { agentLevel } from "./schema";
 import { boardAccess, memberAgentLevel, roleLevel } from "./model/access";
 import { fail } from "./model/errors";
-import type { CardChange } from "./model/cardChanges";
+import { cardFaces, rebuildCardFaces } from "./model/cardChanges";
 import { accountBeingDeleted } from "./model/erasureGate";
 
 /** Fetches a person's name and picture from Clerk. Development sign-ins have none. */
@@ -73,11 +73,8 @@ export const forBoard = internalQuery({
         you: member.userId === access.connection.userId,
       };
     });
-    // Each card's latest change, kept beside the board.
-    const cards: Record<string, CardChange> = {};
-    for (const row of await ctx.db.query("cardChanges").withIndex("by_board_generation_card", (q) => q.eq("boardId", boardId).eq("generation", access.board.generation)).collect()) {
-      cards[row.cardId] = { userId: row.userId, agent: row.agent, clientName: row.clientName, at: row.at, summary: row.summary };
-    }
+    // Each card's latest change, kept beside the board in one document.
+    const cards = await cardFaces(ctx, { boardId, generation: access.board.generation });
     // Agents working on each card now: a quiet sign for people (Spec point 20).
     const working: Record<string, Array<{ userId: string; app: string; startedAt: string }>> = {};
     for (const [cardId, entries] of Object.entries(await workingOn(ctx, { boardId, generation: access.board.generation }))) {
@@ -99,5 +96,23 @@ export const setAgentLevel = internalMutation({
     const member = await ctx.db.query("members").withIndex("by_board_user", (q) => q.eq("boardId", boardId).eq("userId", access.connection.userId)).unique();
     await ctx.db.patch(member!._id, { agentLevel: level });
     return { agentLevel: level };
+  },
+});
+
+/**
+ * Builds the card summary for every live board that has none yet (run once
+ * after deploying; boards get one on their next change anyway). One board
+ * per run, scheduling the next.
+ */
+export const backfillCardFaces = internalMutation({
+  args: { after: v.optional(v.string()) },
+  handler: async (ctx, { after }) => {
+    const board = await ctx.db.query("boards").withIndex("by_boardId", (q) => after === undefined ? q : q.gt("boardId", after)).first();
+    if (!board) return { done: true };
+    const at = { boardId: board.boardId, generation: board.generation };
+    const existing = await ctx.db.query("cardFaces").withIndex("by_board_generation", (q) => q.eq("boardId", at.boardId).eq("generation", at.generation)).unique();
+    if (!existing) await rebuildCardFaces(ctx, at);
+    await ctx.scheduler.runAfter(0, internal.people.backfillCardFaces, { after: board.boardId });
+    return { done: false, boardId: board.boardId, built: !existing };
   },
 });

@@ -91,7 +91,8 @@ test("agent reorders persist consistent agent history and card badges even when 
     query(table: string) {
       const filters: Array<[string, unknown]> = [];
       const q: any = { withIndex(_index: string, build: any) { const index: any = { eq(key: string, value: unknown) { filters.push([key, value]); return index; } }; build(index); return q; },
-        unique: async () => rows.find((row) => row.table === table && filters.every(([key, value]) => row[key] === value)) ?? null };
+        unique: async () => rows.find((row) => row.table === table && filters.every(([key, value]) => row[key] === value)) ?? null,
+        collect: async () => rows.filter((row) => row.table === table && filters.every(([key, value]) => row[key] === value)) };
       return q;
     },
     insert: async (table: string, value: any) => { const _id = String(rows.length); rows.push({ _id, table, ...value }); return _id; },
@@ -129,7 +130,8 @@ test("retired identity inserts are metered once per generation and refused befor
     query(table: string) {
       const filters: Array<[string, unknown]> = [];
       const q: any = { withIndex(_index: string, build: any) { const index: any = { eq(key: string, value: unknown) { filters.push([key, value]); return index; } }; build(index); return q; },
-        unique: async () => rows.find((row) => row.table === table && filters.every(([key, value]) => row[key] === value)) ?? null };
+        unique: async () => rows.find((row) => row.table === table && filters.every(([key, value]) => row[key] === value)) ?? null,
+        collect: async () => rows.filter((row) => row.table === table && filters.every(([key, value]) => row[key] === value)) };
       return q;
     },
     insert: async (table: string, value: any) => { const _id = String(rows.length); rows.push({ _id, table, ...value }); return _id; },
