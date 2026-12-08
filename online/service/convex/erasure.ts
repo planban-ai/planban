@@ -20,6 +20,7 @@ import type { Doc } from "./_generated/dataModel";
 import { internalAction, internalMutation, internalQuery, type MutationCtx } from "./_generated/server";
 import { boardAccess } from "./model/access";
 import { fail } from "./model/errors";
+import { updateSummary, type CardChange } from "./model/cardChanges";
 
 /** Rows per step: small, so a step stays far inside Convex's per-transaction limits. */
 const STEP = 100;
@@ -34,7 +35,7 @@ const KEEP_FINISHED_MS = 24 * 60 * 60 * 1000;
 const BOARD_ROWS = [
   ["historyDocs", "by_board_version"], ["historyPayloads", "by_board_version"], ["history", "by_board_version"],
   ["docs", "by_board_card_kind"], ["retiredIds", "by_board_card"], ["boardFingerprints", "by_board_generation"],
-  ["cardChanges", "by_board_generation_card"], ["boardSizes", "by_board_generation"], ["boardState", "by_board_generation"],
+  ["cardChanges", "by_board_generation_card"], ["cardFaces", "by_board_generation"], ["boardSizes", "by_board_generation"], ["boardState", "by_board_generation"],
   ["presence", "by_board_card"], ["unresolvedChanges", "by_board_card"],
 ] as const;
 const LARGE_TABLES = new Set(["historyDocs", "historyPayloads", "docs", "boardState"]);
@@ -320,7 +321,16 @@ const ACCOUNT_STEPS: Array<[string, Step]> = [
   })],
   ["cardChanges", async (ctx, erasure) => {
     const rows = await ctx.db.query("cardChanges").withIndex("by_user", (q) => q.eq("userId", erasure.userId!)).take(STEP);
-    for (const row of rows) await ctx.db.patch(row._id, { userId: DELETED_ACCOUNT });
+    const boards = new Map<string, { at: { boardId: string; generation: number }; changes: Record<string, CardChange> }>();
+    for (const row of rows) {
+      await ctx.db.patch(row._id, { userId: DELETED_ACCOUNT });
+      const key = `${row.generation}:${row.boardId}`;
+      const board = boards.get(key) ?? { at: { boardId: row.boardId, generation: row.generation }, changes: {} };
+      board.changes[row.cardId] = { userId: DELETED_ACCOUNT, agent: row.agent, clientName: row.clientName, at: row.at, summary: row.summary };
+      boards.set(key, board);
+    }
+    // The people list's summary of each board says the same (a board without one reads the rows).
+    for (const { at, changes } of boards.values()) await updateSummary(ctx, at, changes, { create: false });
     return rows.length ? "more" : "next";
   }],
   // Who is working on a card, and their refused edits waiting on other people's boards: theirs, so gone.
