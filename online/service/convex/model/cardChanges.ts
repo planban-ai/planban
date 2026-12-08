@@ -6,6 +6,7 @@
 // one packed summary per board (`cardFaces`), which the people list reads in
 // a single small document instead of every card's row. Every write here
 // keeps both in step.
+import type { Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 import type { PlanbanRoadmap } from "../../../../src/core/types";
 import type { BoardRows } from "./history";
@@ -50,10 +51,24 @@ export async function updateSummary(ctx: MutationCtx, at: BoardRows, changes: Fa
     // Without a summary, readers use the rows, which are already right.
     if (options.create === false) return;
     // The rows already hold these changes.
-    await ctx.db.insert("cardFaces", { ...at, cards: packJson(await facesFromRows(ctx, at)) });
+    await storeSummary(ctx, at, null, await facesFromRows(ctx, at));
     return;
   }
-  await ctx.db.patch(row._id, { cards: packJson({ ...unpackJson<Faces>(row.cards), ...changes }) });
+  await storeSummary(ctx, at, row._id, { ...unpackJson<Faces>(row.cards), ...changes });
+}
+
+/** Well inside Convex's 1 MB document limit. */
+const MAX_SUMMARY_BYTES = 800_000;
+
+/** Writes the summary; one too large to store is dropped instead, so edits never fail and readers use the rows. */
+async function storeSummary(ctx: MutationCtx, at: BoardRows, id: Id<"cardFaces"> | null, faces: Faces) {
+  const cards = packJson(faces);
+  if (cards.byteLength > MAX_SUMMARY_BYTES) {
+    if (id) await ctx.db.delete(id);
+    return;
+  }
+  if (id) await ctx.db.patch(id, { cards });
+  else await ctx.db.insert("cardFaces", { ...at, cards });
 }
 
 async function writeRows(ctx: MutationCtx, at: BoardRows, changes: Faces) {
@@ -75,10 +90,8 @@ export async function noteCardChanges(ctx: MutationCtx, at: BoardRows, cardIds: 
 
 /** Builds or rebuilds a board's summary from its rows (the backfill, and after rows change in bulk). */
 export async function rebuildCardFaces(ctx: MutationCtx, at: BoardRows) {
-  const cards = packJson(await facesFromRows(ctx, at));
   const row = await summaryRow(ctx, at);
-  if (row) await ctx.db.patch(row._id, { cards });
-  else await ctx.db.insert("cardFaces", { ...at, cards });
+  await storeSummary(ctx, at, row?._id ?? null, await facesFromRows(ctx, at));
 }
 
 /**

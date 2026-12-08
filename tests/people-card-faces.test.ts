@@ -12,6 +12,7 @@ import { resetCopyChecks } from "../src/core/online/copyCheck";
 import { takeOnline } from "../src/core/online/transfers";
 import { internal } from "../online/service/convex/_generated/api";
 import { unpackJson } from "../online/service/convex/model/codec";
+import { randomBytes } from "node:crypto";
 import { serviceBridge } from "./service-bridge";
 
 let root: string;
@@ -113,4 +114,19 @@ test("a board without a summary still lists the same, and the backfill builds it
   await storage.updateCard({ cwd, cardId: "beta", summary: "Changed too", baseRevision: (await storage.loadState(cwd)).roadmap.revision });
   assert.deepEqual(unpackJson(rowsOf("cardFaces")[0].cards), fromRows());
   assert.deepEqual(Object.keys(fromRows()).sort(), ["alpha", "beta", "gamma"]);
+});
+
+test("a summary too large to store is dropped: edits still save and the list reads the rows", async () => {
+  const cwd = await sharedBoard();
+  const generation = bridge.service.rows.find((row) => row._table === "boards" && row.boardId === "roadmap").generation;
+  // Long change texts that don't compress, on many cards: well over what one document should hold.
+  for (let i = 0; i < 700; i += 1) {
+    await bridge.service.ctx.db.insert("cardChanges", { boardId: "roadmap", generation, cardId: `old-${i}`, userId: "ana", agent: false, clientName: null, at: new Date().toISOString(), summary: randomBytes(1500).toString("base64") });
+  }
+  // Rows written directly aren't in the summary: drop it so the next change rebuilds it from them.
+  for (const row of rowsOf("cardFaces")) await bridge.service.ctx.db.delete(row._id);
+  await storage.updateCard({ cwd, cardId: "alpha", summary: "Still saves", baseRevision: (await storage.loadState(cwd)).roadmap.revision });
+  assert.equal((await storage.loadState(cwd)).roadmap.roadmapItems.find((item) => item.id === "alpha")!.summary, "Still saves");
+  assert.equal(rowsOf("cardFaces").length, 0);
+  assert.deepEqual((await people()).cards, fromRows());
 });
