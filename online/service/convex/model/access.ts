@@ -10,10 +10,15 @@ export const BOARD_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
 /** A machine's sign-in lasts until it signs out or goes this long unused (owner decision 6). */
 export const IDLE_SIGN_OUT_MS = 90 * 24 * 60 * 60 * 1000;
 
-export function connectionIsUsable(connection: Doc<"connections"> | null): connection is Doc<"connections"> {
+/**
+ * `now` defaults to the clock. A query that must stay cacheable passes a coarse
+ * time instead (see `cacheableNow`): Convex keeps a query's result only briefly
+ * once it reads the clock.
+ */
+export function connectionIsUsable(connection: Doc<"connections"> | null, now?: number): connection is Doc<"connections"> {
   if (!connection || connection.revokedAt || connection.oauthPending) return false;
-  if (connection.expiresAt && Date.parse(connection.expiresAt) <= Date.now()) return false;
-  if ((connection.kind === "machine" || connection.kind === "dev") && Date.now() - Date.parse(connection.lastUsedAt) > IDLE_SIGN_OUT_MS) return false;
+  if (connection.expiresAt && Date.parse(connection.expiresAt) <= (now ?? Date.now())) return false;
+  if ((connection.kind === "machine" || connection.kind === "dev") && (now ?? Date.now()) - Date.parse(connection.lastUsedAt) > IDLE_SIGN_OUT_MS) return false;
   return true;
 }
 
@@ -24,21 +29,33 @@ export async function registrationLive(ctx: QueryCtx, connection: Doc<"connectio
   return !!registration && registration.userId === connection.userId;
 }
 
-export async function resolvedConnection(ctx: QueryCtx, connectionId: Id<"connections">): Promise<Doc<"connections"> | null> {
+export async function resolvedConnection(ctx: QueryCtx, connectionId: Id<"connections">, now?: number): Promise<Doc<"connections"> | null> {
   const connection = await ctx.db.get(connectionId);
-  if (!connectionIsUsable(connection)) return null;
+  if (!connectionIsUsable(connection, now)) return null;
   if (!await registrationLive(ctx, connection)) return null;
   if (!connection.oauthConnectionId) return connection;
   const grant = await ctx.db.get(connection.oauthConnectionId);
-  if (!connectionIsUsable(grant) || grant.kind !== "oauth" || grant.authorizationVersion !== 2 || grant.oauthConnectionId
+  if (!connectionIsUsable(grant, now) || grant.kind !== "oauth" || grant.authorizationVersion !== 2 || grant.oauthConnectionId
     || grant.userId !== connection.userId || grant.oauthClientId !== connection.oauthClientId || grant.oauthResource !== connection.oauthResource) return null;
   return { ...grant, level: lowest(grant.level, connection.level), boards: grant.boards === "all" ? connection.boards : connection.boards === "all" ? grant.boards : grant.boards.filter((board) => connection.boards.includes(board)) };
 }
 
-export async function liveConnection(ctx: QueryCtx, connectionId: Id<"connections">): Promise<Doc<"connections">> {
-  const connection = await resolvedConnection(ctx, connectionId);
+export async function liveConnection(ctx: QueryCtx, connectionId: Id<"connections">, now?: number): Promise<Doc<"connections">> {
+  const connection = await resolvedConnection(ctx, connectionId, now);
   if (!connection) fail("unauthorized", "This Planban connection was signed out, revoked or unused for 90 days. Sign in again.");
   return connection!;
+}
+
+/**
+ * A time for a query called once a minute by open pages, rounded down so the
+ * same arguments repeat and Convex can reuse the result until something it read
+ * changes (PB-81). Only for queries the HTTP layer calls after it has checked
+ * the credential against the real clock in the same request: rounding down can
+ * only make a time check here later, never earlier.
+ */
+export const CACHEABLE_TIME_MS = 10 * 60 * 1000;
+export function cacheableNow(now = Date.now()) {
+  return now - (now % CACHEABLE_TIME_MS);
 }
 
 export function reaches(connection: Doc<"connections">, boardId: string) {
@@ -102,8 +119,8 @@ export function asAgent(access: BoardAccess): BoardAccess {
 }
 
 /** The caller's access to a board, or a not-found error that does not reveal whether the board exists. */
-export async function boardAccess(ctx: QueryCtx, connectionId: Id<"connections">, boardId: string): Promise<BoardAccess> {
-  const connection = await liveConnection(ctx, connectionId);
+export async function boardAccess(ctx: QueryCtx, connectionId: Id<"connections">, boardId: string, now?: number): Promise<BoardAccess> {
+  const connection = await liveConnection(ctx, connectionId, now);
   const missing = () => fail("not_found", `Online Board not found: ${boardId}`);
   if (!BOARD_ID_PATTERN.test(boardId) || !reaches(connection, boardId)) missing();
   const board = await ctx.db.query("boards").withIndex("by_boardId", (q) => q.eq("boardId", boardId)).unique();

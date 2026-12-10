@@ -258,6 +258,34 @@ test("a browser session stops at its expiry", async () => {
   }));
 });
 
+test("a browser session stops at its expiry by the clock, though the sign-in check uses a rounded time so it can be reused", async () => {
+  await withEnv(() => withClock(START, async (clock) => {
+    const { ctx, actionCtx } = store();
+    await enrolled(ctx, { clerkExpiresAt: START + 5 * 60 * 1000 });
+    clock.now = START + 4 * 60 * 1000;
+    assert.notEqual(await authenticateWeb(actionCtx, apiRequest("/api/v1/boards"), clerk("active")), null);
+    // Still inside the same ten minutes, so the check's time hasn't moved; the clock has.
+    clock.now = START + 6 * 60 * 1000;
+    assert.equal(await authenticateWeb(actionCtx, apiRequest("/api/v1/boards"), clerk("active")), null);
+  }));
+});
+
+test("the sign-in check reads no clock when given a time, so Convex can reuse its answer", async () => {
+  await withEnv(() => withClock(START, async () => {
+    const { ctx } = store();
+    const { connectionId, expiresAt } = await enrolled(ctx);
+    const realNow = Date.now;
+    Date.now = () => { throw new Error("read the clock"); };
+    try {
+      const session = await (webSessions.resolve as any)._handler(ctx, { tokenHash: digest(TOKEN), at: START });
+      assert.equal(session.connectionId, connectionId);
+      assert.equal(session.expiresAt, expiresAt);
+    } finally {
+      Date.now = realNow;
+    }
+  }));
+});
+
 test("revoking a browser session ends it at Clerk, and that Clerk session can't enroll again", async () => {
   await withEnv(() => withClock(START, async () => {
     const { ctx, actionCtx, jobs } = store();

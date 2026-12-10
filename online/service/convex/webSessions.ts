@@ -81,12 +81,16 @@ export const enroll = internalMutation({
 
 /** The browser session a cookie names, if it is still usable. Never resolves any other kind of credential. */
 export const resolve = internalQuery({
-  args: { tokenHash: v.string() },
-  handler: async (ctx, { tokenHash }) => {
+  // `at` is a coarse time (cacheableNow) so Convex can reuse the answer between a page's
+  // once-a-minute requests (PB-81); the caller then checks `expiresAt` against the clock.
+  // Without it, the clock is used here.
+  args: { tokenHash: v.string(), at: v.optional(v.number()) },
+  handler: async (ctx, { tokenHash, at }) => {
     const connection = await ctx.db.query("connections").withIndex("by_tokenHash", (q) => q.eq("tokenHash", tokenHash)).unique();
     if (!connection || connection.kind !== "web" || !connection.clerkSessionId) return null;
-    if (!await resolvedConnection(ctx, connection._id)) return null;
+    if (!await resolvedConnection(ctx, connection._id, at)) return null;
     return {
+      expiresAt: connection.expiresAt ?? null,
       connectionId: connection._id,
       userId: connection.userId,
       clerkSessionId: connection.clerkSessionId,

@@ -17,6 +17,8 @@ import { PLANBAN_VERSION_HEADER, refusedForVersion, UPDATE_REQUIRED_CODE, UPDATE
 import { tokenResponse, revocationResponse } from "./model/oauthHttp";
 import { webConfigResponse, authorizationResponse, registrationResponse, consentResponse, approvalResponse, machineStartResponse, machineLaunchResponse, machineCancelResponse, consentValidityResponse, enrollmentConfigured, CLI_REDIRECT_PORTS, PLANBAN_SCOPES } from "./model/oauthConsent";
 import { MACHINE_CLIENT_ID } from "./oauth";
+import { peopleReply } from "./people";
+import { cacheableNow } from "./model/access";
 import { authenticateApiRequest, webSessionResponse, webSignOutResponse } from "./model/webAuth";
 import { deviceAuthorizationResponse, deviceDecision, devicePreview } from "./model/deviceFlow";
 import { clerkWebhookResponse } from "./model/signInEmail";
@@ -262,7 +264,11 @@ export async function handleApi(ctx: ActionCtx, request: Request, auth: Authenti
     if (rest[2] === "role" && !role) return json({ error: { code: "validation", message: "role must be viewer or editor." } }, 400);
     return json({ members: await ctx.runMutation(internal.members.update, { connectionId, boardId, userId: decodeURIComponent(rest[1]!), ...(rest[2] === "remove" ? { remove: true } : role ? { role } : {}) }) });
   }
-  if (rest[0] === "people" && rest.length === 1 && method === "GET") return json(unpacked(await ctx.runQuery(internal.people.forBoard, { connectionId, boardId })));
+  if (rest[0] === "people" && rest.length === 1 && method === "GET") {
+    // Pages ask every minute: a coarse time lets Convex reuse the answer (PB-81). The credential
+    // was checked against the clock above, in this request.
+    return json(peopleReply(unpacked(await ctx.runQuery(internal.people.forBoard, { connectionId, boardId, at: cacheableNow() }))));
+  }
   if (rest[0] === "people" && rest[1] === "me" && rest[2] === "agents" && method === "POST") {
     const input = await body(request);
     const level = input.level === "read" || input.level === "plan" || input.level === "complete" ? input.level : null;
