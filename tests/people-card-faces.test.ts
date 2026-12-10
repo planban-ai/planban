@@ -11,7 +11,9 @@ import { onlineRequest } from "../src/core/online/client";
 import { resetCopyChecks } from "../src/core/online/copyCheck";
 import { takeOnline } from "../src/core/online/transfers";
 import { internal } from "../online/service/convex/_generated/api";
-import { unpackJson } from "../online/service/convex/model/codec";
+import { unpackJson, unpacked } from "../online/service/convex/model/codec";
+import { cacheableNow } from "../online/service/convex/model/access";
+import * as people_ from "../online/service/convex/people";
 import { randomBytes } from "node:crypto";
 import { serviceBridge } from "./service-bridge";
 
@@ -129,4 +131,54 @@ test("a summary too large to store is dropped: edits still save and the list rea
   assert.equal((await storage.loadState(cwd)).roadmap.roadmapItems.find((item) => item.id === "alpha")!.summary, "Still saves");
   assert.equal(rowsOf("cardFaces").length, 0);
   assert.deepEqual((await people()).cards, fromRows());
+});
+
+test("a board with one person doesn't read the summary: faces show only on shared boards", async () => {
+  const cwd = join(root, "solo");
+  await storage.initializeProject({ cwd, repoId: "roadmap", title: "Roadmap", updateAgents: false });
+  await storage.createCard({ cwd, title: "Alpha" });
+  await onlineLogin(bridge.url, { devUser: "ana" });
+  await takeOnline(bridge.url, cwd);
+  await storage.updateCard({ cwd, cardId: "alpha", summary: "Changed", baseRevision: (await storage.loadState(cwd)).roadmap.revision });
+
+  const { result, read } = await tablesRead(() => onlineRequest<People & { shared: boolean; people: Array<{ userId: string }> }>(bridge.url, "/api/v1/boards/roadmap/people"));
+  assert.equal(result.shared, false);
+  assert.deepEqual(result.cards, {});
+  assert.deepEqual(result.people.map((person) => person.userId), ["ana"]);
+  assert.ok(!read.includes("cardFaces") && !read.includes("cardChanges"), `read ${read.join(", ")}`);
+  // The summary is still kept, so faces appear as soon as someone joins.
+  assert.equal(rowsOf("cardFaces").length, 1);
+  await bridge.service.ctx.db.insert("members", { boardId: "roadmap", userId: "ben", role: "editor" });
+  assert.deepEqual((await people()).cards, fromRows());
+});
+
+test("the people query reads no clock when given a time, so pages asking every minute reuse its answer", async () => {
+  await sharedBoard();
+  const connection = bridge.service.rows.find((row) => row._table === "connections" && row.userId === "ana");
+  const realNow = Date.now;
+  Date.now = () => { throw new Error("read the clock"); };
+  try {
+    const list = unpacked<{ people: Array<{ userId: string }> }>(await (people_.forBoard as any)._handler(bridge.service.ctx, { connectionId: connection._id, boardId: "roadmap", at: cacheableNow(realNow()) }));
+    assert.deepEqual(list.people.map((person) => person.userId).sort(), ["ana", "ben"]);
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test("agents show as working for 15 minutes by the clock, though the query's time is rounded down", async () => {
+  await sharedBoard();
+  const connection = bridge.service.rows.find((row) => row._table === "connections" && row.userId === "ana");
+  const generation = bridge.service.rows.find((row) => row._table === "boards" && row.boardId === "roadmap").generation;
+  const now = Date.now();
+  const at = { boardId: "roadmap", generation, connectionId: connection._id, userId: "ana", startedAt: now - 30 * 60_000 };
+  await bridge.service.ctx.db.insert("presence", { ...at, cardId: "alpha", app: "Claude", lastActiveAt: now - 5 * 60_000 });
+  await bridge.service.ctx.db.insert("presence", { ...at, cardId: "beta", app: "Codex", lastActiveAt: now - 16 * 60_000 });
+  // The query, at a time rounded down to as much as ten minutes earlier, keeps both...
+  const raw = unpacked<{ working: Record<string, unknown[]> }>(await (people_.forBoard as any)._handler(bridge.service.ctx, { connectionId: connection._id, boardId: "roadmap", at: now - 9 * 60_000 }));
+  assert.deepEqual(Object.keys(raw.working).sort(), ["alpha", "beta"]);
+  // ...and what callers get holds only the last 15 minutes, in the same shape as before.
+  const list = await onlineRequest<{ working: Record<string, Array<Record<string, unknown>>> }>(bridge.url, "/api/v1/boards/roadmap/people");
+  assert.deepEqual(Object.keys(list.working), ["alpha"]);
+  assert.deepEqual(Object.keys(list.working.alpha![0]!).sort(), ["app", "startedAt", "userId"]);
+  assert.deepEqual(people_.peopleReply({ working: raw.working as any }, now).working, { alpha: list.working.alpha });
 });

@@ -4,6 +4,7 @@ import { internal } from "../_generated/api";
 import type { ActionCtx } from "../_generated/server";
 import { authenticate, publicOrigin, randomSecret, requestOrigin, sha256Hex, type Authenticated } from "./auth";
 import { clerkSessionStatus, verifyHumanSession, type sessionClient } from "./humanSession";
+import { cacheableNow } from "./access";
 
 type Clerk = Awaited<ReturnType<typeof sessionClient>>;
 
@@ -28,8 +29,10 @@ export async function authenticateWeb(ctx: ActionCtx, request: Request, clerk?: 
   if (!origin || origin !== publicOrigin()) return null;
   const parts = apiParts(request);
   if (!parts || !webRouteAllowed(request.method, parts) || !webRequestTrusted(request, origin)) return null;
-  const session = await ctx.runQuery(internal.webSessions.resolve, { tokenHash: await sha256Hex(token) });
+  const session = await ctx.runQuery(internal.webSessions.resolve, { tokenHash: await sha256Hex(token), at: cacheableNow() });
   if (!session || session.serviceOrigin !== origin) return null;
+  // The query used a rounded-down time so its answer can be reused; the session's end is checked by the clock here.
+  if (session.expiresAt && Date.parse(session.expiresAt) <= Date.now()) return null;
   if (Date.now() - Date.parse(session.clerkCheckedAt) >= CLERK_RECHECK_MS) {
     const status = await clerkSessionStatus(session.clerkSessionId, session.userId, clerk);
     if (status === "ended") await ctx.runMutation(internal.webSessions.endForClerk, { connectionId: session.connectionId });

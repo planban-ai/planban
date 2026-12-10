@@ -3,7 +3,7 @@
 // and the people list with what each person's agents may do. Names and
 // pictures come from the person's sign-in account at Clerk.
 import { packed } from "./model/codec";
-import { workingOn } from "./model/presence";
+import { PRESENCE_MS, workingOn } from "./model/presence";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import { internalAction, internalMutation, internalQuery } from "./_generated/server";
@@ -53,9 +53,12 @@ export const store = internalMutation({
  * each card. Everyone on the board sees all of it (owner decision 15).
  */
 export const forBoard = internalQuery({
-  args: { connectionId: v.id("connections"), boardId: v.string() },
-  handler: async (ctx, { connectionId, boardId }) => {
-    const access = await boardAccess(ctx, connectionId, boardId);
+  // `at` is a coarse time (cacheableNow), never the clock: open pages ask for this every
+  // minute, and Convex reuses a result only while its arguments repeat and it reads no clock
+  // (PB-81). Without it, the clock is used. Send the result through `peopleReply`.
+  args: { connectionId: v.id("connections"), boardId: v.string(), at: v.optional(v.number()) },
+  handler: async (ctx, { connectionId, boardId, at }) => {
+    const access = await boardAccess(ctx, connectionId, boardId, at);
     const members = await ctx.db.query("members").withIndex("by_board_user", (q) => q.eq("boardId", boardId)).collect();
     const profiles = new Map<string, Doc<"people">>();
     for (const member of members) {
@@ -73,17 +76,34 @@ export const forBoard = internalQuery({
         you: member.userId === access.connection.userId,
       };
     });
-    // Each card's latest change, kept beside the board in one document.
-    const cards = await cardFaces(ctx, { boardId, generation: access.board.generation });
+    // Each card's latest change, kept beside the board in one document. Faces show
+    // only on shared boards, and pages ask for this list every minute, so a board
+    // with one person skips reading it (PB-81).
+    const shared = members.length > 1;
+    const cards = shared ? await cardFaces(ctx, { boardId, generation: access.board.generation }) : {};
     // Agents working on each card now: a quiet sign for people (Spec point 20).
-    const working: Record<string, Array<{ userId: string; app: string; startedAt: string }>> = {};
-    for (const [cardId, entries] of Object.entries(await workingOn(ctx, { boardId, generation: access.board.generation }))) {
-      working[cardId] = entries.map(({ userId, app, startedAt }) => ({ userId, app, startedAt }));
+    // With a coarse time this keeps a few minutes too many; peopleReply drops them by the clock.
+    const working: Record<string, Array<{ userId: string; app: string; startedAt: string; lastActiveAt: string }>> = {};
+    for (const [cardId, entries] of Object.entries(await workingOn(ctx, { boardId, generation: access.board.generation }, {}, at))) {
+      working[cardId] = entries.map(({ userId, app, startedAt, lastActiveAt }) => ({ userId, app, startedAt, lastActiveAt }));
     }
     // Keyed by card: a board can have more than Convex's 1,024 fields per object, so it travels packed.
-    return packed({ shared: members.length > 1, people, cards, working });
+    return packed({ shared, people, cards, working });
   },
 });
+
+type ForBoard = { working: Record<string, Array<{ userId: string; app: string; startedAt: string; lastActiveAt?: string }>> } & Record<string, unknown>;
+
+/** The people list as callers see it: agents working on a card in the last 15 minutes by the clock, without bookkeeping. */
+export function peopleReply<T extends ForBoard>(list: T, now = Date.now()): T {
+  const working: ForBoard["working"] = {};
+  for (const [cardId, entries] of Object.entries(list.working)) {
+    const live = entries.filter((entry) => entry.lastActiveAt === undefined || now - Date.parse(entry.lastActiveAt) <= PRESENCE_MS)
+      .map(({ userId, app, startedAt }) => ({ userId, app, startedAt }));
+    if (live.length) working[cardId] = live;
+  }
+  return { ...list, working };
+}
 
 /** A person chooses what their own agents may do on a board, up to what their role allows. */
 export const setAgentLevel = internalMutation({

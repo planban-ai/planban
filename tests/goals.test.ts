@@ -440,6 +440,8 @@ test("large boards: export pages count real bytes, People and export work past 1
     await onlineLogin(bridge.url, { devUser: "ana" });
     await takeOnline(bridge.url, cwd);
     const { onlineRequest, boardPath } = await import("../src/core/online/client");
+    // Faces show only on shared boards.
+    await bridge.service.ctx.db.insert("members", { boardId: "revival", userId: "ben", role: "editor" });
     const people = await onlineRequest<{ cards: Record<string, unknown> }>(bridge.url, boardPath("revival", "/people"));
     assert.ok(Object.keys(people.cards).length > 1_024);
     const page = await onlineRequest<{ docs: Array<{ markdown: string }> }>(bridge.url, boardPath("revival", "/export/docs?offset=0&limit=200"));
