@@ -73,15 +73,18 @@ export const forBoard = internalQuery({
         you: member.userId === access.connection.userId,
       };
     });
-    // Each card's latest change, kept beside the board in one document.
-    const cards = await cardFaces(ctx, { boardId, generation: access.board.generation });
+    // Each card's latest change, kept beside the board in one document. Faces show
+    // only on shared boards, and pages ask for this list every minute, so a board
+    // with one person skips reading it (PB-81).
+    const shared = members.length > 1;
+    const cards = shared ? await cardFaces(ctx, { boardId, generation: access.board.generation }) : {};
     // Agents working on each card now: a quiet sign for people (Spec point 20).
     const working: Record<string, Array<{ userId: string; app: string; startedAt: string }>> = {};
     for (const [cardId, entries] of Object.entries(await workingOn(ctx, { boardId, generation: access.board.generation }))) {
       working[cardId] = entries.map(({ userId, app, startedAt }) => ({ userId, app, startedAt }));
     }
     // Keyed by card: a board can have more than Convex's 1,024 fields per object, so it travels packed.
-    return packed({ shared: members.length > 1, people, cards, working });
+    return packed({ shared, people, cards, working });
   },
 });
 

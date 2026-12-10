@@ -130,3 +130,22 @@ test("a summary too large to store is dropped: edits still save and the list rea
   assert.equal(rowsOf("cardFaces").length, 0);
   assert.deepEqual((await people()).cards, fromRows());
 });
+
+test("a board with one person doesn't read the summary: faces show only on shared boards", async () => {
+  const cwd = join(root, "solo");
+  await storage.initializeProject({ cwd, repoId: "roadmap", title: "Roadmap", updateAgents: false });
+  await storage.createCard({ cwd, title: "Alpha" });
+  await onlineLogin(bridge.url, { devUser: "ana" });
+  await takeOnline(bridge.url, cwd);
+  await storage.updateCard({ cwd, cardId: "alpha", summary: "Changed", baseRevision: (await storage.loadState(cwd)).roadmap.revision });
+
+  const { result, read } = await tablesRead(() => onlineRequest<People & { shared: boolean; people: Array<{ userId: string }> }>(bridge.url, "/api/v1/boards/roadmap/people"));
+  assert.equal(result.shared, false);
+  assert.deepEqual(result.cards, {});
+  assert.deepEqual(result.people.map((person) => person.userId), ["ana"]);
+  assert.ok(!read.includes("cardFaces") && !read.includes("cardChanges"), `read ${read.join(", ")}`);
+  // The summary is still kept, so faces appear as soon as someone joins.
+  assert.equal(rowsOf("cardFaces").length, 1);
+  await bridge.service.ctx.db.insert("members", { boardId: "roadmap", userId: "ben", role: "editor" });
+  assert.deepEqual((await people()).cards, fromRows());
+});
