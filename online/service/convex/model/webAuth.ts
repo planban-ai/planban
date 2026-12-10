@@ -4,6 +4,7 @@ import { internal } from "../_generated/api";
 import type { ActionCtx } from "../_generated/server";
 import { authenticate, publicOrigin, randomSecret, requestOrigin, sha256Hex, type Authenticated } from "./auth";
 import { clerkSessionStatus, verifyHumanSession, type sessionClient } from "./humanSession";
+import { cacheableNow } from "./access";
 
 type Clerk = Awaited<ReturnType<typeof sessionClient>>;
 
@@ -14,7 +15,6 @@ type Clerk = Awaited<ReturnType<typeof sessionClient>>;
 export async function authenticateApiRequest(ctx: ActionCtx, request: Request, clerk?: Clerk): Promise<Authenticated | null> {
   return request.headers.has("Authorization") ? authenticate(ctx, request) : authenticateWeb(ctx, request, clerk);
 }
-import { cacheableNow } from "./access";
 import { apiParts, CLERK_RECHECK_MS, clearedWebCookie, webCookie, webCookieToken, webRequestTrusted, webRouteAllowed } from "./webSession";
 
 /**
