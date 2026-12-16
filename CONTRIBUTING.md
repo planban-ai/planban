@@ -104,7 +104,10 @@ git config core.hooksPath .githooks
 ```
 
 The hook builds each commit you push in a temporary checkout, which takes about a
-second, and leaves your own checkout alone. The preflight runs the same check first.
+second, and leaves your own checkout alone. The preflight checks the saved board, then audits the app and online
+service lockfiles before typechecking and testing. A dependency advisory once
+failed both a pull request and the subsequent main build. Wait for checks on
+the final revision before merging.
 
 Preflight includes `node scripts/verify-cold-install.mjs`: it copies a fresh
 marketplace and plugin cache without dependencies or configured local paths, then
