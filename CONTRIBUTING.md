@@ -104,7 +104,10 @@ git config core.hooksPath .githooks
 ```
 
 The hook builds each commit you push in a temporary checkout, which takes about a
-second, and leaves your own checkout alone. The preflight runs the same check first.
+second, and leaves your own checkout alone. The preflight checks the saved board, then audits the app and online
+service lockfiles before typechecking and testing. A dependency advisory once
+failed both a pull request and the subsequent main build. Wait for checks on
+the final revision before merging.
 
 Preflight includes `node scripts/verify-cold-install.mjs`: it copies a fresh
 marketplace and plugin cache without dependencies or configured local paths, then
@@ -116,6 +119,11 @@ Updater CI separately checks the previous public version upgrade and repeated
 updates of the candidate with unchanged dependencies, in both Codex and Claude Code. Dependency changes must take
 the clean-install fallback; only the unchanged-dependency scenario is required to
 reuse dependencies and meet the relative speed gate.
+
+Keep the marketplace benchmark on one exact Node version across all five
+Windows runners. A rolling image update can otherwise make their timings
+incomparable even when each runner passes. The separate runtime compatibility
+matrix still checks the minimum and current supported versions.
 
 The updater rehearsal uses seven machines, five of them Windows, so it doesn't run on
 every push. It runs when a pull request opens, reopens or is marked ready for review; later

@@ -91,9 +91,11 @@ if (findings.length > 0) {
 
 // First, as it takes seconds: a fresh build must leave the saved board page unchanged.
 run("node", ["scripts/check-web-build.mjs"]);
+// Both lockfiles can pull in the same advisory. Check them before the long tests.
+run("npm", ["audit", "--audit-level=high"]);
+run("npm", ["--prefix", "online/service", "audit", "--audit-level=high"]);
 run("npm", ["run", "typecheck"]);
 run("npm", ["test"]);
-run("npm", ["audit", "--audit-level=high"]);
 run("npm", ["run", "smoke"]);
 run("node", ["scripts/verify-planban-mcp.mjs"]);
 run("node", ["scripts/verify-cold-install.mjs"]);
@@ -109,9 +111,9 @@ process.stdout.write(JSON.stringify({
     "lockfile dependency install-script allowlist",
     "build",
     "saved board page matches its source",
+    "high-severity dependency audits (app and online service)",
     "typecheck",
     "tests",
-    "high-severity dependency audit",
     "HTTP smoke",
     "MCP verifier",
     "cold MCP, CLI, and board installation verifier",

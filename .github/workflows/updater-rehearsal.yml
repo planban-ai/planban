@@ -104,7 +104,9 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@v4
         with:
-          node-version: 24
+          # Hosted images roll out at different times. All benchmark shards
+          # must report the same exact Node version to combine their samples.
+          node-version: "24.24.0"
           cache: npm
 
       - name: Install dependencies

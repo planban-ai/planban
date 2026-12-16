@@ -37,6 +37,10 @@ test("combines distinct runner shards from raw measurements and rejects incompat
   assert.throws(() => combineBenchmarks([shards[0], shards[0]]), /duplicate/i);
   assert.throws(() => combineBenchmarks([shards[0], { ...shards[1], expectedCommit: "wrong" }]), /incompatible/i);
   assert.throws(() => combineBenchmarks([shards[0], { ...shards[1], environment: { platform: "other" } }]), /incompatible/i);
+  assert.throws(() => combineBenchmarks([
+    { ...shards[0], environment: { ...shards[0].environment, node: "v24.23.0" } },
+    { ...shards[1], environment: { ...shards[1].environment, node: "v24.24.0" } },
+  ]), /incompatible shard node/i);
   assert.throws(() => combineBenchmarks([shards[0], { ...shards[1], ok: false }]), /unsuccessful/i);
   assert.throws(() => combineBenchmarks([{ ...shards[0], samples: [] }]), /pair/i);
 });
