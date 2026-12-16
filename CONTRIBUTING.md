@@ -120,6 +120,11 @@ updates of the candidate with unchanged dependencies, in both Codex and Claude C
 the clean-install fallback; only the unchanged-dependency scenario is required to
 reuse dependencies and meet the relative speed gate.
 
+Keep the marketplace benchmark on one exact Node version across all five
+Windows runners. A rolling image update can otherwise make their timings
+incomparable even when each runner passes. The separate runtime compatibility
+matrix still checks the minimum and current supported versions.
+
 The updater rehearsal uses seven machines, five of them Windows, so it doesn't run on
 every push. It runs when a pull request opens, reopens or is marked ready for review; later
 pushes run only its quick compatibility checks, so its other checks show as skipped.
