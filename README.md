@@ -196,9 +196,9 @@ You can also give your agent planning context from Notion, Jira, Linear, GitHub 
 
 ## Feedback With Your Agent
 
-Planban uses GitHub Issues for bugs, feature requests, and product feedback.
+Planban uses GitHub Issues for bugs and product feedback. We're not adding new features.
 
-Feedback is welcome. If you want to share a bug, request, rough edge, or reaction, select the feedback button in the board toolbar and add whatever you remember. Your agent will use that note plus available conversation and workspace context, gather relevant Planban diagnostics, search existing issues and fixes, and recommend the best reporting route before anything is filed publicly. Missing details do not block a report.
+We can't promise a reply, but you can still send feedback. If you want to share a bug, request, rough edge, or reaction, select the feedback button in the board toolbar and add whatever you remember. Your agent will use that note plus available conversation and workspace context, gather relevant Planban diagnostics, search existing issues and fixes, and recommend the best reporting route before anything is filed publicly. Missing details do not block a report.
 
 For bugs, Planban Feedback normally prepares a new issue or a useful comment on an existing issue. It recommends a pull request only when it can verify that you or your agent already implemented and validated a focused fix for the same failure. Reporting a bug does not by itself create or recommend a PR.
 
@@ -217,9 +217,9 @@ https://github.com/planban-ai/planban/issues/new/choose
 
 ## Contributing
 
-Planban is early. Small focused bug fixes, docs improvements, and reliability
-fixes are welcome. For larger feature, architecture, install, update, API, MCP, or
-CLI contract changes, please open an issue first.
+Planban is no longer actively supported, so we can't promise to review or merge
+contributions, and we're not adding new features. You're welcome to fork it under the
+MIT License.
 
 By submitting a pull request, you agree that your contribution is licensed under
 the MIT License.

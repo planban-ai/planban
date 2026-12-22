@@ -2,7 +2,9 @@
 
 Thanks for taking a look at Planban.
 
-Planban is early. The best contributions right now are small, focused fixes that
+Planban is no longer actively supported, so we can't promise to review or merge
+contributions, and we're not adding new features. You're welcome to fork it under the
+MIT License. If you do send a change, the most useful are small, focused fixes that
 make the local Codex and Claude Code plugins, board UI, docs, install flow, or feedback flow more
 reliable and easier to understand.
 

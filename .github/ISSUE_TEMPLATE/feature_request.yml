@@ -6,6 +6,8 @@ body:
   - type: markdown
     attributes:
       value: |
+        Planban is no longer actively supported, and we're not adding new features. You can still post an idea here, but we can't promise a reply.
+
         Describe the job you want Planban to make easier. Concrete examples are helpful, but please avoid sharing private project details.
   - type: textarea
     id: problem
