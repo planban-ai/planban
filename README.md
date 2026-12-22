@@ -5,6 +5,15 @@
   </picture>
 </h1>
 
+> [!IMPORTANT]
+> **Planban is no longer actively supported.** It still works, and the code stays public, but we're not adding new features and can't promise support or replies. We may still fix serious security or data problems.
+>
+> - **On your computer:** Planban stays free, with no account.
+> - **Online boards:** these keep running if you already have an account. New online accounts are closed.
+> - **To bring a board back to your computer:** open it in the Planban app on your computer and choose Board settings, then Take local. Its history comes with it. [More about online boards](#online-boards).
+>
+> If online boards ever close, we'll tell you first and give you time to bring your boards back.
+
 Planban is a local-first, agent-native Kanban board that installs as a plugin in Codex and Claude Code, so your agents keep the plan current and you see the whole project at a glance.
 
 It gives you a simple roadmap board, keeps your planning state local, and helps your coding agent start work from the right card, spec, and project context. Its MCP server also works from any host that can run a local MCP server.
