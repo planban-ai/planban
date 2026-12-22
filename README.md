@@ -18,7 +18,7 @@ Planban is a local-first, agent-native Kanban board that installs as a plugin in
 
 It gives you a simple roadmap board, keeps your planning state local, and helps your coding agent start work from the right card, spec, and project context. Its MCP server also works from any host that can run a local MCP server.
 
-Planban is free to use on your computer with no account. When you want to share a board, use it from another computer, or reach it from ChatGPT or claude.ai, you can take that one board online with a free Planban account (see [Online Boards](#online-boards)). Every other board stays on your computer.
+Planban is free to use on your computer with no account. When you want to share a board, use it from another computer, or reach it from ChatGPT or claude.ai, you can take that one board online if you already have a Planban online account. New accounts are closed (see [Online Boards](#online-boards)). Every other board stays on your computer.
 
 Planban's broader product direction is a durable planning system shared by humans and agents, designed first to give an individual clear sight of project work across agent surfaces. Read the [Planban Product Constitution](PRODUCT.md) for the principles that guide product and feature decisions. Learn more at https://planban.ai/.
 
@@ -266,7 +266,7 @@ Planban does not silently update itself and does not send private board contents
 
 ## Online Boards
 
-An Online Board lives at app.planban.ai instead of on one computer. Use one when you want to work on a board with someone else, open it from another computer, or let ChatGPT or claude.ai read and update it. Boards stay on your computer unless you take them online, and Planban never needs an account for local boards.
+An Online Board lives at app.planban.ai instead of on one computer. Use one when you want to work on a board with someone else, open it from another computer, or let ChatGPT or claude.ai read and update it. Boards stay on your computer unless you take them online, and Planban never needs an account for local boards. New online accounts are closed, so taking a board online or joining one needs an account you already have.
 
 In the commands below, `planban` means Planban's command line. If it isn't installed as a command on your computer, Planban's own messages print the exact form to run, which is `node "<Planban install folder>/bin/planban.mjs"`.
 
