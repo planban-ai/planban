@@ -1008,7 +1008,7 @@ export function InviteModal({ repoId, boardTitle, onClose }: { repoId: string; b
   }
   return (
     <Modal eyebrow={boardTitle} title="Invite people" onClose={onClose}>
-      <p className="muted" style={{ margin: "0 0 14px", fontSize: 12, lineHeight: "18px" }}>Each person needs a Planban online account they already have. New online accounts are closed, so someone without one can't join.</p>
+      <div className="online-board-section"><p className="muted" style={{ margin: 0, fontSize: 12, lineHeight: "18px" }}>Each person must already have a Planban online account. New online accounts are closed, so someone without one can't join.</p></div>
       <div className="online-board-section"><h3>By email</h3>
         <div className="online-board-row">
           <input className="online-board-input" type="email" placeholder="name@example.com" value={email} onChange={(event) => setEmail(event.target.value)} aria-label="Email address" />

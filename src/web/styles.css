@@ -6060,6 +6060,7 @@ a.web-delete-account-email { display: inline-flex; align-items: center; justify-
 .web-signin-reason { margin: 0 0 14px; }
 .web-signin-note { margin: 12px 0 0; color: var(--text-muted); font-size: 12.5px; text-align: center; }
 .web-signin-note + .web-signin-note { margin-top: 4px; }
+.web-signin-note a, .web-muted-text a { color: var(--accent); }
 .web-code-compare { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 4px 0 12px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface-subtle); padding: 10px 12px; font-size: 12.5px; color: var(--text-muted); }
 .web-code-compare b { flex: none; color: var(--text); font: 600 18px ui-monospace, Menlo, monospace; letter-spacing: .08em; white-space: nowrap; }
 @media (max-width: 640px) {
