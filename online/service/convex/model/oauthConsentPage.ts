@@ -13,6 +13,7 @@ export interface ConsentPage {
 /** Branded presentation around the pinned Clerk components, never a custom identity flow. */
 export function consentPage(page: ConsentPage): string {
   const { nonce, frontend, key, returnTo, secret, csrf } = page;
+  // returnTo is also Clerk's sign-in and sign-up address, so a refused GitHub login comes back to this request, never to Clerk's hosted pages.
   const script = `(()=>{
     const signin=document.getElementById('signin'),allow=document.getElementById('allow'),deny=document.getElementById('deny');
     const status=document.getElementById('status'),identity=document.getElementById('identity'),email=document.getElementById('email');
@@ -32,7 +33,7 @@ export function consentPage(page: ConsentPage): string {
       allow.disabled=!active||deciding||requestEnded||!valid||offline;deny.disabled=deciding||requestEnded||!valid||offline;cancelAuth.disabled=deny.disabled;
       progress.textContent=requestEnded?'Connection request ended':active?'2 · Review access':'1 · Your account';
       if(requestEnded||active){unmount();return;}
-      if(!mounted){Clerk.mountSignIn(signin,{routing:'hash',withSignUp:false,forceRedirectUrl:${literal(returnTo)},appearance});mounted=true;}
+      if(!mounted){Clerk.mountSignIn(signin,{routing:'hash',withSignUp:false,transferable:false,forceRedirectUrl:${literal(returnTo)},appearance});mounted=true;}
     }
     function endRequest(){generation++;valid=false;requestEnded=true;status.textContent='This request can no longer complete the connection. Return to your app to start a fresh request.';render();}
     async function refreshValidity(){
@@ -77,7 +78,7 @@ export function consentPage(page: ConsentPage): string {
     }
     allow.addEventListener('click',()=>decide('allow'));deny.addEventListener('click',()=>decide('deny'));cancelAuth.addEventListener('click',()=>decide('deny'));
     window.addEventListener('load',async()=>{
-      try{await Clerk.load({nonce:${literal(nonce)},ui:{ClerkUI:window.__internal_ClerkUICtor},localization:${literal({ unstable__errors: CLERK_CLOSED_ERRORS })}});Clerk.addListener(render);render();
+      try{await Clerk.load({nonce:${literal(nonce)},signInUrl:${literal(returnTo)},signUpUrl:${literal(returnTo)},ui:{ClerkUI:window.__internal_ClerkUICtor},localization:${literal({ unstable__errors: CLERK_CLOSED_ERRORS })}});Clerk.addListener(render);render();
         document.addEventListener('visibilitychange',()=>{if(document.hidden)invalidate();else restored();});
         window.addEventListener('offline',wentOffline);window.addEventListener('online',cameOnline);
         if(typeof navigator!=='undefined'&&navigator.onLine===false)wentOffline();

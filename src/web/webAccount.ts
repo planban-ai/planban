@@ -142,6 +142,9 @@ function loadScript(src: string, attributes: Record<string, string> = {}) {
   });
 }
 
+/** This sign-in page's own address, `next` and all, without the fragment Clerk keeps its step in. Always this site. */
+export const signInAddress = (location: Pick<Location, "origin" | "search"> = window.location) => `${location.origin}/sign-in${location.search}`;
+
 /** Loads Clerk's pinned browser library and components, the same versions the consent page uses. */
 export async function loadClerk(settings: SignInSettings): Promise<ClerkBrowser> {
   const urls = clerkScriptUrls(settings.frontendApi);
@@ -150,6 +153,8 @@ export async function loadClerk(settings: SignInSettings): Promise<ClerkBrowser>
   const globals = window as unknown as { Clerk?: ClerkBrowser; __internal_ClerkUICtor?: unknown };
   if (!globals.Clerk) throw new Error("Sign-in couldn't load. Try again.");
   // No telemetry: the page's security policy refuses it, and it tells nobody anything they need.
-  await globals.Clerk.load({ ui: { ClerkUI: globals.__internal_ClerkUICtor }, telemetry: { disabled: true }, appearance: CLERK_APPEARANCE, localization: CLERK_LOCALIZATION });
+  await globals.Clerk.load({ ui: { ClerkUI: globals.__internal_ClerkUICtor }, telemetry: { disabled: true }, appearance: CLERK_APPEARANCE, localization: CLERK_LOCALIZATION,
+    // Without these, a refused GitHub login leaves for Clerk's own hosted pages. There is no sign-up page to go to.
+    signInUrl: signInAddress(), signUpUrl: signInAddress() });
   return globals.Clerk;
 }

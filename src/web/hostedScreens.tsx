@@ -11,7 +11,7 @@ import { pageFetch } from "./transport";
 import { Wordmark } from "./Wordmark";
 import {
   clearApproval, clearInvite, loadClerk, pendingApproval, pendingInvite, previewInvite, rememberAccount, rememberedAccount,
-  safeNext, signInSettings, signOutWeb, startWebSession, type ClerkBrowser, type InvitePreview,
+  safeNext, signInAddress, signInSettings, signOutWeb, startWebSession, type ClerkBrowser, type InvitePreview,
 } from "./webAccount";
 
 type Json = Record<string, unknown>;
@@ -157,6 +157,9 @@ function ClosedAccounts({ className }: { className: string }) {
   return <p className={className}>{CLOSED_ACCOUNTS_NOTE} <a href={CLOSED_ACCOUNTS_URL}>What this means</a></p>;
 }
 
+/** Whether Clerk is on its first step. After a refused GitHub login its fragment also carries Clerk's own parameters. */
+export const isFirstStep = (fragment: string) => /^#?\/?(\?|$)/.test(fragment);
+
 /** Log in (approved mockup section 5): Clerk's own sign-in, then this browser's Planban session. */
 export function SignInPage() {
   const next = safeNext(new URLSearchParams(window.location.search).get("next"));
@@ -176,7 +179,7 @@ export function SignInPage() {
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
-  const firstStep = step === "" || step === "#" || step === "#/";
+  const firstStep = isFirstStep(step);
   // Clerk's own check of the browser shows no text inside our layout; say what's happening.
   const checking = step.includes("protect-check");
 
@@ -217,8 +220,11 @@ export function SignInPage() {
           clerk.mountSignIn(mountRef.current, {
             // New online accounts are closed: an unknown email is refused here, never offered an account.
             withSignUp: false,
+            // Nor is an unknown GitHub account: it comes back to this form, which says why.
+            transferable: false,
             // GitHub sends people back here, which then finishes on its own.
-            forceRedirectUrl: window.location.href,
+            // Without the fragment, so this always loads the page again, even after a refused login.
+            forceRedirectUrl: signInAddress(),
           });
         }
       } catch (error) {
