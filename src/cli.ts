@@ -122,7 +122,7 @@ const program = new Command();
 program.name("planban").description("Agent-native planning board for Codex and Claude Code: local by default, online when you share a board").version(PLANBAN_VERSION);
 
 const online = program.command("online").description("Sign in and move boards between local and online authority");
-online.command("sign-in <url>").description("add a Planban account on this computer, for example: sign-in https://app.planban.ai; other accounts stay signed in, and this one becomes the default for new boards")
+online.command("sign-in <url>").description("sign in on this computer with a Planban online account you already have (new ones are closed), for example: sign-in https://app.planban.ai; other accounts stay signed in, and this one becomes the default for new boards")
   // Development-only sign-in on a local backend; hidden from help.
   .addOption(new Option("--access <scope>", "with --dev-user: connection access").choices(["all", "board"]).default("all").hideHelp())
   .addOption(new Option("--boards <id>", "with --dev-user: the one board the connection reaches").hideHelp())
@@ -207,7 +207,7 @@ online.command("attach <url> <boardId>").description("use an online board in thi
 online.command("restore-backup").description("make a new local board from a backup this computer kept of an online board").requiredOption("--from <folder>", "backup folder: .../latest or .../daily/<date>")
   .requiredOption("--cwd <path>", "empty project directory").requiredOption("--repo-id <id>", "id for the restored local board")
   .action(async (options) => print(await restoreBackup(options.from, cwdOption(options.cwd), options.repoId), {}));
-online.command("invite").description("invite someone to this project's online board; the link works for 7 days")
+online.command("invite").description("invite someone who already has a Planban online account to this project's online board; the link works for 7 days")
   .option("--cwd <path>", "project directory")
   .addOption(new Option("--role <role>", "what they may do").choices(["editor", "viewer"]).default("viewer"))
   .option("--email <address>", "an invite for one person, by email")

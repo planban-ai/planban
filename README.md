@@ -5,11 +5,20 @@
   </picture>
 </h1>
 
+> [!IMPORTANT]
+> **Planban is no longer actively supported.** It still works, and the code stays public, but we're not adding new features and can't promise support or replies. We may still fix serious security or data problems.
+>
+> - **On your computer:** Planban stays free, with no account.
+> - **Online boards:** these keep running if you already have an account. New online accounts are closed.
+> - **To bring a board back to your computer:** open it in the Planban app on your computer and choose Board settings, then Take local. Its history comes with it. [More about online boards](#online-boards).
+>
+> If online boards ever close, we'll tell you first and give you time to bring your boards back.
+
 Planban is a local-first, agent-native Kanban board that installs as a plugin in Codex and Claude Code, so your agents keep the plan current and you see the whole project at a glance.
 
 It gives you a simple roadmap board, keeps your planning state local, and helps your coding agent start work from the right card, spec, and project context. Its MCP server also works from any host that can run a local MCP server.
 
-Planban is free to use on your computer with no account. When you want to share a board, use it from another computer, or reach it from ChatGPT or claude.ai, you can take that one board online with a free Planban account (see [Online Boards](#online-boards)). Every other board stays on your computer.
+Planban is free to use on your computer with no account. When you want to share a board, use it from another computer, or reach it from ChatGPT or claude.ai, you can take that one board online if you already have a Planban online account. New accounts are closed (see [Online Boards](#online-boards)). Every other board stays on your computer.
 
 Planban's broader product direction is a durable planning system shared by humans and agents, designed first to give an individual clear sight of project work across agent surfaces. Read the [Planban Product Constitution](PRODUCT.md) for the principles that guide product and feature decisions. Learn more at https://planban.ai/.
 
@@ -187,9 +196,9 @@ You can also give your agent planning context from Notion, Jira, Linear, GitHub 
 
 ## Feedback With Your Agent
 
-Planban uses GitHub Issues for bugs, feature requests, and product feedback.
+Planban uses GitHub Issues for bugs and product feedback. We're not adding new features.
 
-Feedback is welcome. If you want to share a bug, request, rough edge, or reaction, select the feedback button in the board toolbar and add whatever you remember. Your agent will use that note plus available conversation and workspace context, gather relevant Planban diagnostics, search existing issues and fixes, and recommend the best reporting route before anything is filed publicly. Missing details do not block a report.
+We can't promise a reply, but you can still send feedback. If you want to share a bug, request, rough edge, or reaction, select the feedback button in the board toolbar and add whatever you remember. Your agent will use that note plus available conversation and workspace context, gather relevant Planban diagnostics, search existing issues and fixes, and recommend the best reporting route before anything is filed publicly. Missing details do not block a report.
 
 For bugs, Planban Feedback normally prepares a new issue or a useful comment on an existing issue. It recommends a pull request only when it can verify that you or your agent already implemented and validated a focused fix for the same failure. Reporting a bug does not by itself create or recommend a PR.
 
@@ -208,9 +217,9 @@ https://github.com/planban-ai/planban/issues/new/choose
 
 ## Contributing
 
-Planban is early. Small focused bug fixes, docs improvements, and reliability
-fixes are welcome. For larger feature, architecture, install, update, API, MCP, or
-CLI contract changes, please open an issue first.
+Planban is no longer actively supported, so we can't promise to review or merge
+contributions, and we're not adding new features. You're welcome to fork it under the
+MIT License.
 
 By submitting a pull request, you agree that your contribution is licensed under
 the MIT License.
@@ -257,7 +266,7 @@ Planban does not silently update itself and does not send private board contents
 
 ## Online Boards
 
-An Online Board lives at app.planban.ai instead of on one computer. Use one when you want to work on a board with someone else, open it from another computer, or let ChatGPT or claude.ai read and update it. Boards stay on your computer unless you take them online, and Planban never needs an account for local boards.
+An Online Board lives at app.planban.ai instead of on one computer. Use one when you want to work on a board with someone else, open it from another computer, or let ChatGPT or claude.ai read and update it. Boards stay on your computer unless you take them online, and Planban never needs an account for local boards. New online accounts are closed, so taking a board online or joining one needs an account you already have.
 
 In the commands below, `planban` means Planban's command line. If it isn't installed as a command on your computer, Planban's own messages print the exact form to run, which is `node "<Planban install folder>/bin/planban.mjs"`.
 

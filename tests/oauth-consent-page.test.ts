@@ -10,7 +10,7 @@ function browser() {
   const events = new Map<string, () => Promise<void>>();
   const mounts: Array<{ mode: string; props: any }> = [];
   const unmounts: string[] = [];
-  let listener = () => {};
+  let listener = () => {}, loaded: any = {};
   let now = 0, validity: any = true;
   const timers: Array<() => void> = [], requests: string[] = [];
   const element = (id: string) => {
@@ -19,7 +19,7 @@ function browser() {
   };
   const document: any = { hidden: false, getElementById: element, addEventListener: (name: string, cb: any) => events.set(name, cb) };
   const Clerk: any = {
-    session: null, user: null, load: async () => {}, addListener: (callback: () => void) => { listener = callback; },
+    session: null, user: null, load: async (options: any) => { loaded = options; }, addListener: (callback: () => void) => { listener = callback; },
     mountSignIn: (_el: any, props: any) => mounts.push({ mode: "signin", props }),
     mountSignUp: (_el: any, props: any) => mounts.push({ mode: "signup", props }),
     unmountSignIn: () => unmounts.push("signin"), unmountSignUp: () => unmounts.push("signup"),
@@ -31,27 +31,42 @@ function browser() {
     if(url === '/oauth/validity') { if(validity instanceof Error) throw validity; return new Response(JSON.stringify(validity === true ? { valid: true, serverNow: 1000 + now, expiresAt: 301000 } : validity)); }
     return new Response("{}", { status: 403 });
   } });
-  return { element, Clerk, mounts, unmounts, requests, document, validity: (value: any) => validity = value, advance: (ms: number) => { now += ms; timers.forEach(fn => fn()); }, event: (name: string) => events.get(name)!(), load: () => events.get("load")!(), change: () => listener() };
+  return { element, Clerk, loaded: () => loaded, mounts, unmounts, requests, document, validity: (value: any) => validity = value, advance: (ms: number) => { now += ms; timers.forEach(fn => fn()); }, event: (name: string) => events.get(name)!(), load: () => events.get("load")!(), change: () => listener() };
 }
 
-test("account choice uses pinned Clerk components and the same frozen return URL; active identity removes auth without consent", async () => {
+test("sign-in uses the pinned Clerk component and the frozen return URL, offers no new account; active identity removes auth without consent", async () => {
   const b = browser();
   await b.load();
   assert.equal(b.mounts[0]!.mode, "signin");
   assert.equal(b.mounts[0]!.props.routing, "hash");
   assert.equal(b.mounts[0]!.props.forceRedirectUrl, page.returnTo);
-  assert.equal(b.mounts[0]!.props.signUpForceRedirectUrl, page.returnTo);
-  b.element("account-choice").callbacks.get("click")();
-  assert.equal(b.mounts[1]!.mode, "signup");
-  assert.equal(b.mounts[1]!.props.forceRedirectUrl, page.returnTo);
-  assert.equal(b.mounts[1]!.props.signInForceRedirectUrl, page.returnTo);
+  assert.equal(b.mounts[0]!.props.withSignUp, false);
+  assert.equal(b.mounts[0]!.props.appearance.elements.footerAction__signIn.display, "none", "Clerk's own sign-up link stays hidden");
+  b.change();
+  assert.equal(b.mounts.length, 1, "a Clerk event doesn't mount it twice");
+  const html = consentPage(page);
+  assert.doesNotMatch(html, /create an account|first time here|mountSignUp/i);
+  assert.match(html, /New online accounts are closed\. Planban still works free on your computer, with no account\./);
+  assert.match(html, /unstable__errors.*sign_up_mode_restricted/);
   b.Clerk.session = { status: "active", getToken: async () => "fixture" };
   b.Clerk.user = { primaryEmailAddress: { emailAddress: "person@example.com" } };
   b.change();
-  assert.deepEqual(b.unmounts, ["signin", "signup"]);
+  assert.deepEqual(b.unmounts, ["signin"]);
   assert.equal(b.element("auth").hidden, true);
   assert.equal(b.element("review").hidden, false);
   assert.equal(b.element("email").textContent, "person@example.com");
+});
+
+test("a refused GitHub login comes back to this same request with the reason, and Cancel still works", async () => {
+  const b = browser(); await b.load();
+  // Clerk sends a refused person to its sign-in or sign-up address, or to its own hosted pages when it has none.
+  assert.equal(b.loaded().signInUrl, page.returnTo);
+  assert.equal(b.loaded().signUpUrl, page.returnTo);
+  assert.equal(b.mounts[0]!.props.transferable, false, "an unknown GitHub account is never turned into a sign-up");
+  assert.match(b.loaded().localization.unstable__errors.external_account_not_found, /log in with that one/);
+  assert.equal(b.element("auth").hidden, false);
+  await b.element("cancel-auth").callbacks.get("click")();
+  assert.ok(b.requests.includes("/oauth/approve"));
 });
 
 test("the browser can cancel before signing in, without acquiring a human token", async () => {

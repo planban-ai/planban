@@ -4,6 +4,8 @@
 // form, and its controls take the page's sizes, borders and colours. Colours
 // are the page's CSS variables, so dark mode follows the rest of the page.
 
+import { CLERK_CLOSED_ERRORS } from "../core/closedAccounts";
+
 // Clerk draws borders with its own box-shadows at the same specificity as
 // these styles, so the controls' styles use "&&" (the element's class twice).
 const strong = (style: Record<string, unknown>) => ({ "&&": style });
@@ -63,15 +65,8 @@ export const CLERK_APPEARANCE = {
 export const CLERK_LOCALIZATION = {
   formFieldInputPlaceholder__emailAddress: "you@example.com",
   signIn: {
-    // The combined sign-in-or-up start uses the "Combined" titles.
-    start: {
-      title: "Log in or sign up", subtitle: "Free. Your boards stay private until you share them.",
-      titleCombined: "Log in or sign up", subtitleCombined: "Free. Your boards stay private until you share them.",
-    },
+    start: { title: "Log in", subtitle: "Use the Planban online account you already have." },
     emailCode: { title: "Check your email", subtitle: "Enter the 6-digit code we sent to" },
   },
-  signUp: {
-    start: { title: "Create your account", subtitle: "Free. Your boards stay private until you share them." },
-    emailCode: { title: "Check your email", subtitle: "Enter the 6-digit code we sent to" },
-  },
+  unstable__errors: CLERK_CLOSED_ERRORS,
 } as const;
