@@ -424,7 +424,7 @@ export function BoardSettingsModal({ repoId, boardTitle, status, reload, onManag
       <Modal eyebrow="Board settings" title="Sign in to Planban" onClose={onClose}
         footer={<><button onClick={() => { signInTicket.current++; setResume(null); setView("settings"); }}>Cancel</button><button className="primary update-now-action" disabled={busy} onClick={() => void signIn()}>{busy ? <Loader2 size={14} className="spin" /> : null} Sign in</button></>}>
         <div className="online-board-body">
-          <p>{resume ? "This computer's Planban sign-in has ended. Sign in again to carry on." : "Taking a board online needs your Planban account."} Sign in opens in a new browser tab, with an email code or GitHub.</p>
+          <p>{resume ? "This computer's Planban sign-in has ended. Sign in again to carry on." : "Taking a board online needs a Planban online account you already have. New online accounts are closed."} Sign in opens in a new browser tab, with an email code or GitHub.</p>
           {signInLink ? <p>Your browser blocked the sign-in tab. <a href={signInLink} target="_blank" rel="noopener noreferrer">Open the sign-in page</a>.</p> : null}
           {busy ? <p className="muted">Waiting for you to finish signing in…</p> : null}
           {errorLine}
@@ -1008,6 +1008,7 @@ export function InviteModal({ repoId, boardTitle, onClose }: { repoId: string; b
   }
   return (
     <Modal eyebrow={boardTitle} title="Invite people" onClose={onClose}>
+      <p className="muted" style={{ margin: "0 0 14px", fontSize: 12, lineHeight: "18px" }}>Each person needs a Planban online account they already have. New online accounts are closed, so someone without one can't join.</p>
       <div className="online-board-section"><h3>By email</h3>
         <div className="online-board-row">
           <input className="online-board-input" type="email" placeholder="name@example.com" value={email} onChange={(event) => setEmail(event.target.value)} aria-label="Email address" />

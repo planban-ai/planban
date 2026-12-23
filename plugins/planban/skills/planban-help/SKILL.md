@@ -29,7 +29,7 @@ Do not lead with `$planban:*` unless the user specifically asks about `$` skill 
 
 Then include this short framing before the getting-started steps:
 
-Planban is an agent-native Kanban planning board for keeping human and agent planning in sync. It is free on your computer with no account; take a board online only when you want to share it, use it from another computer, or reach it from ChatGPT or claude.ai. Use each board as a project second brain: plans, ideas, rough notes, future features, priorities, and what to work on next. You can shape the roadmap in the board, your agent can read and update it while working, and both sides stay aligned around the same cards, specs, status, and next actions.
+Planban is an agent-native Kanban planning board for keeping human and agent planning in sync. It is free on your computer with no account; take a board online only when you want to share it, use it from another computer, or reach it from ChatGPT or claude.ai. That needs an online account you already have; new online accounts are closed. Use each board as a project second brain: plans, ideas, rough notes, future features, priorities, and what to work on next. You can shape the roadmap in the board, your agent can read and update it while working, and both sides stay aligned around the same cards, specs, status, and next actions.
 
 Then include a short getting-started guide:
 

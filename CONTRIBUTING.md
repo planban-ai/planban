@@ -33,7 +33,6 @@ the MIT License.
 
 Please open an issue before working on:
 
-- new product features;
 - host support beyond Codex and Claude Code;
 - broad refactors;
 - storage or migration changes;

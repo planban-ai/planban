@@ -1,9 +1,11 @@
 // The screens only the web page has (Planban 2.0 plan, phase 4; approved
-// mockup sections 5, 6, 7 and 9): Log in or sign up, the board list with its
+// mockup sections 5, 6, 7 and 9): Log in, the board list with its
 // first-run checklist and waiting invitations, invitations, one-tap approval
 // of an agent's sign-in, and the account menu.
 import React, { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Bot, Check, ChevronRight, Copy, Laptop, Loader2, Mail, Plus, Smartphone, Sparkles, Users } from "lucide-react";
+import { CLOSED_ACCOUNTS_NOTE, CLOSED_ACCOUNTS_URL } from "../core/closedAccounts";
+import { CLERK_LOCALIZATION } from "./clerkLook";
 import { ConnectionsModal, Modal, NewBoardModal } from "./onlineBoard";
 import { pageFetch } from "./transport";
 import { Wordmark } from "./Wordmark";
@@ -150,7 +152,12 @@ function AppHeader() {
   );
 }
 
-/** Log in or sign up (approved mockup section 5): Clerk's own sign-in, then this browser's Planban session. */
+/** For someone with no online account: new ones are closed, and what they can do instead. */
+function ClosedAccounts({ className }: { className: string }) {
+  return <p className={className}>{CLOSED_ACCOUNTS_NOTE} <a href={CLOSED_ACCOUNTS_URL}>What this means</a></p>;
+}
+
+/** Log in (approved mockup section 5): Clerk's own sign-in, then this browser's Planban session. */
 export function SignInPage() {
   const next = safeNext(new URLSearchParams(window.location.search).get("next"));
   // Why the person is here, when it isn't simply arriving: their sign-in ended, or a link to a board.
@@ -170,7 +177,7 @@ export function SignInPage() {
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
   const firstStep = step === "" || step === "#" || step === "#/";
-  // Clerk's own check before creating an account shows no text inside our layout; say what's happening.
+  // Clerk's own check of the browser shows no text inside our layout; say what's happening.
   const checking = step.includes("protect-check");
 
   const finish = useCallback(async (clerk: ClerkBrowser) => {
@@ -208,10 +215,10 @@ export function SignInPage() {
         });
         if (mountRef.current) {
           clerk.mountSignIn(mountRef.current, {
-            withSignUp: true,
+            // New online accounts are closed: an unknown email is refused here, never offered an account.
+            withSignUp: false,
             // GitHub sends people back here, which then finishes on its own.
             forceRedirectUrl: window.location.href,
-            signUpForceRedirectUrl: window.location.href,
           });
         }
       } catch (error) {
@@ -257,14 +264,14 @@ export function SignInPage() {
         {/* Clerk shows each step's own title once it's ready (see clerkLook.ts). */}
         {status === "ready" ? null : (
           <>
-            <h1 className="web-h">Log in or sign up</h1>
-            <p className="web-sub">Free. Your boards stay private until you share them.</p>
+            <h1 className="web-h">{CLERK_LOCALIZATION.signIn.start.title}</h1>
+            <p className="web-sub">{CLERK_LOCALIZATION.signIn.start.subtitle}</p>
           </>
         )}
         {reason && firstStep ? <p className="web-note web-signin-reason">{reason}</p> : null}
         {status === "unavailable" ? <p className="web-note" role="alert">Sign-in isn't available here yet.</p> : null}
         <div ref={mountRef} className="web-clerk" hidden={status !== "ready"} />
-        {status === "ready" && checking ? <p className="web-muted" role="status"><Loader2 size={14} className="spin" /> Checking this browser before creating your account…</p> : null}
+        {status === "ready" && checking ? <p className="web-muted" role="status"><Loader2 size={14} className="spin" /> Checking this browser…</p> : null}
         {status === "loading" || status === "finishing" ? <p className="web-muted" role="status"><Loader2 size={14} className="spin" /> {status === "loading" ? "Loading sign-in…" : "Signing you in…"}</p> : null}
         {status === "error" ? (
           <div className="web-note" role="alert">
@@ -275,7 +282,7 @@ export function SignInPage() {
         {firstStep ? (
           <>
             <p className="web-signin-note">We'll email you a code. No password.</p>
-            <p className="web-signin-note">New here? The same steps create your account.</p>
+            <ClosedAccounts className="web-signin-note" />
           </>
         ) : null}
       </div>
@@ -829,7 +836,7 @@ export function InvitePage({ onOpenBoard }: { onOpenBoard: (boardId: string) => 
   const reason = outcome?.kind === "refused" ? outcome.reason : preview.state === "valid" ? undefined : preview.state;
   if (reason === "wrong_email") {
     return card("This invitation is for another email",
-      <p className="web-sub">It was sent to {outcome?.kind === "refused" && outcome.sentTo ? outcome.sentTo : "a different address"}. Log in with that address, or ask for a new invitation.</p>,
+      <p className="web-sub">It was sent to {outcome?.kind === "refused" && outcome.sentTo ? outcome.sentTo : "a different address"}. If that address has a Planban online account, log in with it. Otherwise, ask for a new invitation to the address your account uses.</p>,
       <button className="web-button" onClick={() => void switchAccount()}>Log in with another account</button>);
   }
   if (reason === "expired") return card("This invitation has expired", <p className="web-sub">Invitations last 7 days. Ask the person who invited you for a new one.</p>);
@@ -840,8 +847,8 @@ export function InvitePage({ onOpenBoard }: { onOpenBoard: (boardId: string) => 
 
   const body = <p className="web-sub">You'll join as {preview.role === "editor" ? "an Editor" : "a Viewer"}: {roleSentence(preview.role)}.</p>;
   if (!signedIn) {
-    return card(`${preview.inviterName} invited you to ${preview.boardTitle}`, <>{body}<p className="web-muted">Log in or sign up to join. It's free.</p></>,
-      <button className="web-button dark" onClick={() => window.location.assign(signInPath("/invite/pending"))}>Log in or sign up</button>);
+    return card(`${preview.inviterName} invited you to ${preview.boardTitle}`, <>{body}<p className="web-sub">To join, log in with a Planban online account you already have.</p><ClosedAccounts className="web-muted-text" /></>,
+      <button className="web-button dark" onClick={() => window.location.assign(signInPath("/invite/pending"))}>Log in</button>);
   }
   return card(`${preview.inviterName} invited you to ${preview.boardTitle}`,
     <>{body}{account?.email ? <p className="web-signed-in">Signed in as <b>{account.email}</b></p> : null}</>,
@@ -905,7 +912,7 @@ export function ApprovePage() {
   if (!note) return frame("This approval link is incomplete", <p className="web-sub">Ask the agent to show its sign-in link again.</p>);
   if (state === "loading") return frame("Checking the request…", <p className="web-muted"><Loader2 size={14} className="spin" /> One moment.</p>);
   if (state === "signed-out") {
-    return frame("Log in to answer this request", <p className="web-sub">An agent asked to use your Planban account. Log in on this device to see who is asking, then Allow or Deny.</p>,
+    return frame("Log in to answer this request", <><p className="web-sub">An agent asked to use your Planban account. Log in on this device to see who is asking, then Allow or Deny.</p><ClosedAccounts className="web-muted-text" /></>,
       <button className="web-button dark" onClick={() => window.location.assign(signInPath("/approve"))}>Log in</button>);
   }
   if (state === "ended") return frame("This request has ended", <p className="web-sub">Requests last 10 minutes and can be answered once. Ask the agent to start again.</p>);

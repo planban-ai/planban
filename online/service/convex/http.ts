@@ -10,6 +10,7 @@ import { atServiceAddress, authenticate, devAuthEnabled, publicOrigin, randomSec
 import type { ServiceErrorData } from "./model/errors";
 import { liveTokensConfigured, publicJwks, signLiveToken } from "./model/liveToken";
 import { handleMcp, McpService } from "./model/mcp";
+import { CLOSED_ACCOUNTS_NOTE, CLOSED_ACCOUNTS_URL } from "../../../src/core/closedAccounts";
 import { INDEX_NOT_STORAGE } from "../../../src/core/contentRules";
 import { packJson, unpacked } from "./model/codec";
 import { requestedMemberRole } from "../../../src/core/memberRoles";
@@ -493,8 +494,9 @@ const invitePageResponse: RouteHandler = async (ctx, request) => {
   const link = `${publicOrigin()}/invite/${token}`;
   return page(`Join ${invite.boardTitle} on Planban`,
     `<p>${escapeHtml(invite.inviterName)} invited you as ${invite.role === "editor" ? "an editor: you can change cards, specs and plans, and mark work complete" : "a viewer: you can read the board and its history"}.${invite.forEmail ? " This invite is for one email address; sign in with it." : ""}</p>`
-    + `<p>To join, run this in a terminal on your computer. Planban opens your browser to sign in with your own account:</p>`
+    + `<p>To join, run this in a terminal on your computer. Planban opens your browser to sign in with your own Planban online account:</p>`
     + `<pre style="background:#f4f4f5;padding:12px;border-radius:8px;white-space:pre-wrap;word-break:break-all">planban online join ${escapeHtml(link)}</pre>`
+    + `<p>You need an account already. ${escapeHtml(CLOSED_ACCOUNTS_NOTE)} <a href="${escapeHtml(CLOSED_ACCOUNTS_URL)}">What this means</a></p>`
     + `<p style="color:#666">The link works until ${escapeHtml(new Date(invite.expiresAt).toUTCString())}.</p>`);
 };
 

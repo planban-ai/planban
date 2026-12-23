@@ -15,7 +15,7 @@ test("HTML and plaintext preserve exact invitation destination and role-aware ge
     assert.ok(mail.text.includes(link));
     for (const content of [mail.html, mail.text]) {
       assert.match(content, /7 days/);
-      assert.match(content, /sign in with your own account/);
+      assert.match(content, /sign in with your own Planban online account\. You need an account already: new online accounts are closed\./);
       assert.match(content, role === "viewer" ? /Viewer access/ : /Editor access/);
       assert.ok(!content.includes("private board title"));
     }

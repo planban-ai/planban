@@ -2,15 +2,24 @@
 // Clerk's appearance and localization options.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { CLERK_CLOSED_ERRORS } from "../src/core/closedAccounts";
 import { CLERK_APPEARANCE, CLERK_LOCALIZATION } from "../src/web/clerkLook";
 
 test("Clerk's step titles stay visible, so the code step says where the code went", () => {
   const elements = CLERK_APPEARANCE.elements as Record<string, Record<string, unknown>>;
   assert.notEqual(elements.header?.display, "none");
   assert.notEqual(elements.headerTitle?.display, "none");
-  assert.equal(CLERK_LOCALIZATION.signIn.start.titleCombined, "Log in or sign up");
+  assert.equal(CLERK_LOCALIZATION.signIn.start.title, "Log in");
   assert.equal(CLERK_LOCALIZATION.signIn.emailCode.title, "Check your email");
-  assert.equal(CLERK_LOCALIZATION.signUp.emailCode.title, "Check your email");
+});
+
+test("the sign-in offers no new account, and says why an unknown login is refused", () => {
+  assert.ok(!("signUp" in CLERK_LOCALIZATION));
+  assert.doesNotMatch(JSON.stringify(CLERK_LOCALIZATION), /sign up|create/i);
+  for (const code of ["form_identifier_not_found", "external_account_not_found", "sign_up_mode_restricted"] as const) {
+    assert.match(CLERK_LOCALIZATION.unstable__errors[code], /new online accounts are closed/);
+    assert.equal(CLERK_LOCALIZATION.unstable__errors[code], CLERK_CLOSED_ERRORS[code]);
+  }
 });
 
 test("Clerk's controls are styled through its appearance options, strongly enough to replace its own borders", () => {

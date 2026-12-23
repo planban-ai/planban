@@ -34,21 +34,24 @@ function browser() {
   return { element, Clerk, mounts, unmounts, requests, document, validity: (value: any) => validity = value, advance: (ms: number) => { now += ms; timers.forEach(fn => fn()); }, event: (name: string) => events.get(name)!(), load: () => events.get("load")!(), change: () => listener() };
 }
 
-test("account choice uses pinned Clerk components and the same frozen return URL; active identity removes auth without consent", async () => {
+test("sign-in uses the pinned Clerk component and the frozen return URL, offers no new account; active identity removes auth without consent", async () => {
   const b = browser();
   await b.load();
   assert.equal(b.mounts[0]!.mode, "signin");
   assert.equal(b.mounts[0]!.props.routing, "hash");
   assert.equal(b.mounts[0]!.props.forceRedirectUrl, page.returnTo);
-  assert.equal(b.mounts[0]!.props.signUpForceRedirectUrl, page.returnTo);
-  b.element("account-choice").callbacks.get("click")();
-  assert.equal(b.mounts[1]!.mode, "signup");
-  assert.equal(b.mounts[1]!.props.forceRedirectUrl, page.returnTo);
-  assert.equal(b.mounts[1]!.props.signInForceRedirectUrl, page.returnTo);
+  assert.equal(b.mounts[0]!.props.withSignUp, false);
+  assert.equal(b.mounts[0]!.props.appearance.elements.footerAction__signIn.display, "none", "Clerk's own sign-up link stays hidden");
+  b.change();
+  assert.equal(b.mounts.length, 1, "a Clerk event doesn't mount it twice");
+  const html = consentPage(page);
+  assert.doesNotMatch(html, /create an account|first time here|mountSignUp/i);
+  assert.match(html, /New online accounts are closed\. Planban still works free on your computer, with no account\./);
+  assert.match(html, /unstable__errors.*sign_up_mode_restricted/);
   b.Clerk.session = { status: "active", getToken: async () => "fixture" };
   b.Clerk.user = { primaryEmailAddress: { emailAddress: "person@example.com" } };
   b.change();
-  assert.deepEqual(b.unmounts, ["signin", "signup"]);
+  assert.deepEqual(b.unmounts, ["signin"]);
   assert.equal(b.element("auth").hidden, true);
   assert.equal(b.element("review").hidden, false);
   assert.equal(b.element("email").textContent, "person@example.com");

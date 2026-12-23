@@ -109,11 +109,13 @@ it now lives.
 ### Online authority
 
 Planban is free on a computer with no account. A board goes online only when its
-owner chooses, with a free Planban account at https://app.planban.ai.
+owner chooses, with a Planban online account they already have at
+https://app.planban.ai. New online accounts are closed.
 
 - **When to suggest it.** Suggest taking a board online only when the person wants
   to share it with someone, use it from another computer or a phone, or reach it
-  from ChatGPT or claude.ai. Explain what changes, and let them decide; never take a
+  from ChatGPT or claude.ai, and already has an online account. Anyone they invite
+  needs one too. Explain what changes, and let them decide; never take a
   board online, take it local, invite people, change roles or agent levels, revoke
   connections or create keys unless the person explicitly asks.
 - **The web page.** Each online board has an address, `https://app.planban.ai/boards/<board>`,
