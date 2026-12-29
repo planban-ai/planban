@@ -220,6 +220,8 @@ function compactBoardSummary(state) {
 
 const DEFAULT_BOARD_ORIGIN = "http://127.0.0.1:4317";
 const BOARD_URL_PROBE_TIMEOUT_MS = 600;
+// Requests are handled one at a time, so one local call that never ends would hold up every later one.
+const LOCAL_SERVICE_TIMEOUT_MS = 5000;
 
 function boardOrigin() {
   try {
@@ -339,7 +341,7 @@ function repoIdFromCwd(cwd) {
 }
 
 async function fetchJson(url) {
-  const response = await fetch(url);
+  const response = await fetch(url, { signal: AbortSignal.timeout(LOCAL_SERVICE_TIMEOUT_MS) });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   return await response.json();
 }

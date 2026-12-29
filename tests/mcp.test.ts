@@ -762,3 +762,24 @@ test("Planban MCP reports stale signals on card and board reads, and notes overs
     assert.match(responses[6].result.content[0].text, /^Updated Planban card alpha-card\.\nMetadata is 5 KB\./u);
   });
 });
+
+test("a local service that never answers ends in an error and later requests still run", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "planban-mcp-silent-"));
+  const silent = createServer(() => {});
+  const port = await listen(silent);
+  try {
+    await initializeProject({ cwd, repoId: "silent-service", title: "Silent service", updateAgents: false });
+    const [launch, listed] = await runMcpServerAsync([
+      { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "planban_launch_board", arguments: { cwd, port } } },
+      { jsonrpc: "2.0", id: 2, method: "tools/list" },
+    ]);
+    assert.equal(launch.id, 1);
+    assert.match(JSON.stringify(launch), /already in use by another service/u);
+    assert.equal(listed.id, 2);
+    assert.ok(listed.result.tools.length > 0);
+  } finally {
+    silent.closeAllConnections();
+    await new Promise<void>((resolveClose) => silent.close(() => resolveClose()));
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
