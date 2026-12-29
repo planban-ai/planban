@@ -77,7 +77,7 @@ Options:
 }
 
 async function fetchJson(url) {
-  const response = await fetch(url);
+  const response = await fetch(url, { signal: AbortSignal.timeout(5000) });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   return await response.json();
 }
@@ -331,7 +331,7 @@ async function main() {
   }
 
   if (await isPortOpen(options.port)) {
-    throw new Error(`Port ${options.port} is already in use by another service. Stop that process or choose a different Planban port.`);
+    throw new Error(`Port ${options.port} is in use, but what is listening there did not answer as Planban, so its identity is unverified. It may be a Planban that is busy or stuck. Try again, or choose a different Planban port.`);
   }
 
   const args = [cliPath, "serve", "--cwd", cwd, "--port", String(options.port)];

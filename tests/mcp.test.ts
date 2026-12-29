@@ -763,23 +763,54 @@ test("Planban MCP reports stale signals on card and board reads, and notes overs
   });
 });
 
+/** A port that accepts connections and never answers, with a Planban home of its own. */
+async function withSilentService(run: (input: { cwd: string; port: number; env: NodeJS.ProcessEnv; service: Server }) => Promise<void>) {
+  await withPlanbanProject(async ({ cwd, planbanHome }) => {
+    const service = createServer(() => {});
+    const port = await listen(service);
+    try {
+      await run({ cwd, port, env: { PLANBAN_HOME: planbanHome }, service });
+    } finally {
+      service.closeAllConnections();
+      await new Promise<void>((resolveClose) => service.close(() => resolveClose()));
+    }
+  });
+}
+
+function assertUnverifiedService(text: string) {
+  assert.match(text, /identity is unverified/u);
+  // It may be Planban itself, so nothing should advise stopping it.
+  assert.doesNotMatch(text, /another service|stop that|kill/iu);
+}
+
 test("a local service that never answers ends in an error and later requests still run", async () => {
-  const cwd = mkdtempSync(join(tmpdir(), "planban-mcp-silent-"));
-  const silent = createServer(() => {});
-  const port = await listen(silent);
-  try {
-    await initializeProject({ cwd, repoId: "silent-service", title: "Silent service", updateAgents: false });
+  await withSilentService(async ({ cwd, port, env }) => {
     const [launch, listed] = await runMcpServerAsync([
       { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "planban_launch_board", arguments: { cwd, port } } },
       { jsonrpc: "2.0", id: 2, method: "tools/list" },
-    ]);
+    ], env);
     assert.equal(launch.id, 1);
-    assert.match(JSON.stringify(launch), /already in use by another service/u);
+    assertUnverifiedService(JSON.stringify(launch));
     assert.equal(listed.id, 2);
     assert.ok(listed.result.tools.length > 0);
-  } finally {
-    silent.closeAllConnections();
-    await new Promise<void>((resolveClose) => silent.close(() => resolveClose()));
-    rmSync(cwd, { recursive: true, force: true });
-  }
+  });
+});
+
+test("the launch script gives up on a silent service without claiming to know what it is", async () => {
+  await withSilentService(async ({ cwd, port, env, service }) => {
+    const { code, output } = await new Promise<{ code: number | null; output: string }>((resolveRun, rejectRun) => {
+      const child = spawn(process.execPath, [join(process.cwd(), "plugins/planban/scripts/launch-planban.mjs"), "--cwd", cwd, "--port", String(port)], {
+        env: { ...process.env, ...env, PLANBAN_REPO_ROOT: process.cwd() },
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      let text = "";
+      child.stdout.on("data", (chunk) => (text += chunk));
+      child.stderr.on("data", (chunk) => (text += chunk));
+      child.once("error", rejectRun);
+      child.once("close", (exit) => resolveRun({ code: exit, output: text }));
+    });
+    assert.notEqual(code, 0, output);
+    assertUnverifiedService(output);
+    assert.equal(service.listening, true, "the service is left alone");
+  });
 });

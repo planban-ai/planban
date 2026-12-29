@@ -473,7 +473,7 @@ async function launchBoard(args) {
   }
 
   if (await isPortOpen(port)) {
-    throw new Error(`Port ${port} is already in use by another service. Stop that process or choose a different Planban port.`);
+    throw new Error(`Port ${port} is in use, but what is listening there did not answer as Planban, so its identity is unverified. It may be a Planban that is busy or stuck. Try again, or choose a different Planban port.`);
   }
 
   const repoRoot = process.env.PLANBAN_REPO_ROOT ? resolve(process.env.PLANBAN_REPO_ROOT) : resolve(process.cwd());
