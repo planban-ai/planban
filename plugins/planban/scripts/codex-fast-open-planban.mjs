@@ -1,12 +1,16 @@
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { resolvePlanbanRuntime } from "./runtime-root.mjs";
-import { planbanProjectDir } from "./project-dir.mjs";
+import {
+  boardUrl, monotonicMs, SERVICE_REFUSED_EXIT, SERVICE_TIMEOUT_EXIT, ServiceRefusal, ServiceTimeout,
+  statusFor, unavailableStatus, verifiedWebSurface,
+} from "./local-service.mjs";
 import { fileURLToPath } from "node:url";
 import { performance } from "node:perf_hooks";
 import { openUrlInCodexBrowser } from "./codex-browser-adapter.mjs";
 
+export { verifiedWebSurface };
 export { openUrlInCodexBrowser } from "./codex-browser-adapter.mjs";
 
 const realProcess = globalThis.process;
@@ -40,6 +44,8 @@ function processEnv() {
 function runTimed(command, args, options = {}) {
   return new Promise((resolveRun) => {
     const started = performance.now();
+    const deadline = monotonicMs() + options.timeoutMs;
+    if (options.timeoutMs) args.push("--launch-deadline-ms", String(deadline));
     const child = spawn(command, args, {
       cwd: options.cwd ?? resolveRuntimeRoot(),
       env: { ...processEnv(), ...(options.env ?? {}) },
@@ -63,10 +69,11 @@ function runTimed(command, args, options = {}) {
 
     const timer = options.timeoutMs
       ? setTimeout(() => {
-        child.kill("SIGTERM");
-        setTimeout(() => child.kill("SIGKILL"), 1000).unref();
-        finish({ ok: false, exitCode: null, error: `Timed out after ${options.timeoutMs}ms` });
-      }, options.timeoutMs)
+        child.unref();
+        child.stdout.unref();
+        child.stderr.unref();
+        finish({ ok: false, exitCode: SERVICE_TIMEOUT_EXIT, error: "Planban launch timed out. Try again." });
+      }, Math.max(0, deadline - monotonicMs()))
       : null;
 
     child.stdout.setEncoding("utf8");
@@ -95,88 +102,13 @@ function extractFirstUrl(stdout) {
   return match?.[0] ?? null;
 }
 
-async function fetchJson(url, timeoutMs = 1200) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const response = await fetch(url, { signal: controller.signal });
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    return await response.json();
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-async function statusFor(baseUrl, timeoutMs) {
-  return await fetchJson(`${baseUrl}/api/status`, timeoutMs);
-}
-
-async function boardsFor(baseUrl, timeoutMs) {
-  return await fetchJson(`${baseUrl}/api/boards`, timeoutMs);
-}
-
-export async function verifiedWebSurface(url, timeoutMs = 1200) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const response = await fetch(url, { signal: controller.signal });
-    if (!response.ok) return false;
-    if (!(await response.text()).includes('<div id="root"></div>')) return false;
-    const parsedUrl = new URL(url);
-    const boardMatch = parsedUrl.pathname.match(/^\/boards\/([^/]+)$/u);
-    if (!boardMatch) return true;
-    const health = await fetch(`${parsedUrl.origin}/api/boards/${boardMatch[1]}/health`, { signal: controller.signal });
-    if (!health.ok) return false;
-    const payload = await health.json().catch(() => null);
-    return payload?.ok === true;
-  } catch {
-    return false;
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-function repoIdFromCwd(cwd) {
-  try {
-    const manifest = JSON.parse(readFileSync(resolve(planbanProjectDir(cwd), ".planban/project.json"), "utf8"));
-    return typeof manifest.repoId === "string" && manifest.repoId.trim() ? manifest.repoId.trim() : null;
-  } catch {
-    return null;
-  }
-}
-
-async function boardUrl(baseUrl, status, cwd, timeoutMs) {
-  const targetRepoId = repoIdFromCwd(cwd);
-  const statusRepoId = status.currentRepoId ?? status.repoId;
-
-  if (targetRepoId && statusRepoId === targetRepoId) {
-    return `${baseUrl}/boards/${encodeURIComponent(targetRepoId)}`;
-  }
-
-  const boards = await boardsFor(baseUrl, timeoutMs).catch(() => null);
-  const boardList = Array.isArray(boards?.boards) ? boards.boards : null;
-
-  if (targetRepoId) {
-    const hasTargetBoard = boardList?.some((board) => board.repoId === targetRepoId) ?? statusRepoId === targetRepoId;
-    return hasTargetBoard ? `${baseUrl}/boards/${encodeURIComponent(targetRepoId)}` : `${baseUrl}/boards`;
-  }
-
-  if (boardList?.length === 1 && typeof boardList[0]?.repoId === "string") {
-    return `${baseUrl}/boards/${encodeURIComponent(boardList[0].repoId)}`;
-  }
-
-  if (boardList && boardList.length !== 1) return `${baseUrl}/boards`;
-
-  return statusRepoId ? `${baseUrl}/boards/${encodeURIComponent(statusRepoId)}` : `${baseUrl}/boards`;
-}
-
-async function runningPlanbanUrl({ cwd, port = 4317, tutorial = false, demo = false, statusTimeoutMs = 1200 }) {
+async function runningPlanbanUrl({ cwd, port, tutorial, demo, read }) {
   if (demo) return null;
   const resolvedCwd = resolve(cwd ?? processEnv().PWD ?? ".");
   const baseUrl = `http://127.0.0.1:${port}`;
-  const status = await statusFor(baseUrl, statusTimeoutMs).catch(() => null);
+  const status = await read(ms => statusFor(baseUrl, ms).catch(unavailableStatus));
   if (!status) return null;
-  return tutorial ? `${baseUrl}/tutorial?mode=first-run` : await boardUrl(baseUrl, status, resolvedCwd, statusTimeoutMs);
+  return tutorial ? `${baseUrl}/tutorial?mode=first-run` : await read(ms => boardUrl(baseUrl, status, resolvedCwd, ms), false);
 }
 
 function launchFailureMessage(launch) {
@@ -201,8 +133,28 @@ export async function resolvePlanbanBoard({
   launchTimeoutMs = 15000,
 }) {
   const started = performance.now();
-  const existingUrl = await runningPlanbanUrl({ cwd, port, tutorial, demo, statusTimeoutMs });
-  if (existingUrl && await verifiedWebSurface(existingUrl, statusTimeoutMs)) {
+  // Retry only the same status or web check. Once a check times out this
+  // open is read-only, even if the next response looks like an old server.
+  let slow = null;
+  const timeLeft = (limit) => {
+    if (!slow) return limit;
+    const left = Math.floor(launchTimeoutMs - (performance.now() - started));
+    if (left <= 0) throw slow;
+    return Math.min(limit, left);
+  };
+  const read = async (check, retry = true) => {
+    try {
+      return await check(timeLeft(statusTimeoutMs));
+    } catch (error) {
+      if (!retry || !(error instanceof ServiceTimeout) || slow) throw error;
+      slow = error;
+      return await check(timeLeft(5000));
+    }
+  };
+  const runningUrl = () => runningPlanbanUrl({ cwd, port, tutorial, demo, read });
+  const verified = url => read(ms => verifiedWebSurface(url, ms));
+  const existingUrl = await runningUrl();
+  if (existingUrl && await verified(existingUrl)) {
     return {
       launch: {
         ok: true,
@@ -220,6 +172,7 @@ export async function resolvePlanbanBoard({
     };
   }
 
+  if (slow) throw slow;
   const runtimeRoot = resolveRuntimeRoot();
   const launchScriptCandidates = [
     resolve(runtimeRoot, "plugins/planban/scripts/launch-planban.mjs"),
@@ -239,10 +192,12 @@ export async function resolvePlanbanBoard({
     env: { PLANBAN_REPO_ROOT: runtimeRoot },
     timeoutMs: launchTimeoutMs,
   });
+  if (launch.exitCode === SERVICE_TIMEOUT_EXIT) throw new ServiceTimeout(launch.error);
+  if (launch.exitCode === SERVICE_REFUSED_EXIT) throw new ServiceRefusal(launch.error);
   const url = launch.ok ? extractFirstUrl(launch.stdout) : null;
   if (!launch.ok || !url) {
-    const recoveredUrl = await runningPlanbanUrl({ cwd, port, tutorial, demo, statusTimeoutMs }).catch(() => null);
-    if (recoveredUrl && await verifiedWebSurface(recoveredUrl, statusTimeoutMs)) {
+    const recoveredUrl = await runningUrl();
+    if (recoveredUrl && await verified(recoveredUrl)) {
       return {
         launch: {
           ...launch,
@@ -257,7 +212,7 @@ export async function resolvePlanbanBoard({
     }
     throw new Error(launchFailureMessage(launch));
   }
-  if (!await verifiedWebSurface(url, statusTimeoutMs)) {
+  if (!await verified(url)) {
     throw new Error(`Planban resolved ${url}, but the board web surface did not pass health verification`);
   }
   return {

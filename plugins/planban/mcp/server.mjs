@@ -1,11 +1,13 @@
 import { spawn } from "node:child_process";
 import readline from "node:readline";
-import { existsSync, readFileSync } from "node:fs";
-import { createConnection } from "node:net";
+import { existsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { resolvePlanbanRuntime } from "../scripts/runtime-root.mjs";
-import { planbanProjectDir } from "../scripts/project-dir.mjs";
+import {
+  boardUrl, isPortOpen, repoIdFromCwd, startupBudget,
+  statusFor, unavailableStatus, verifyWebSurface,
+} from "../scripts/local-service.mjs";
 import { planbanActivityBaseUrl, startPlanbanMcpActivity } from "./activity.mjs";
 
 const PLUGIN_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -220,7 +222,6 @@ function compactBoardSummary(state) {
 
 const DEFAULT_BOARD_ORIGIN = "http://127.0.0.1:4317";
 const BOARD_URL_PROBE_TIMEOUT_MS = 600;
-
 function boardOrigin() {
   try {
     return planbanActivityBaseUrl(process.env);
@@ -329,44 +330,6 @@ function findCard(state, cardId) {
   return card;
 }
 
-function repoIdFromCwd(cwd) {
-  try {
-    const manifest = JSON.parse(readFileSync(resolve(planbanProjectDir(cwd), ".planban/project.json"), "utf8"));
-    return typeof manifest.repoId === "string" && manifest.repoId.trim() ? manifest.repoId.trim() : null;
-  } catch {
-    return null;
-  }
-}
-
-async function fetchJson(url) {
-  const response = await fetch(url);
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  return await response.json();
-}
-
-async function verifyWebSurface(url, timeoutMs = 1500) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const response = await fetch(url, { signal: controller.signal });
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const body = await response.text();
-    if (!body.includes('<div id="root"></div>')) throw new Error("response is not the Planban web surface");
-    const parsedUrl = new URL(url);
-    const boardMatch = parsedUrl.pathname.match(/^\/boards\/([^/]+)$/u);
-    if (boardMatch) {
-      const health = await fetch(`${parsedUrl.origin}/api/boards/${boardMatch[1]}/health`, { signal: controller.signal });
-      if (!health.ok) throw new Error(`board health returned HTTP ${health.status}`);
-      const payload = await health.json().catch(() => null);
-      if (payload?.ok !== true) throw new Error("board health response was invalid");
-    }
-  } catch (error) {
-    throw new Error(`Planban service resolved ${url}, but URL verification failed: ${error instanceof Error ? error.message : String(error)}`);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 function verifiedLaunchResult({ cwd, port, started, url }) {
   return {
     ok: true,
@@ -396,66 +359,15 @@ function verifiedLaunchResult({ cwd, port, started, url }) {
   };
 }
 
-async function statusFor(baseUrl) {
-  return await fetchJson(`${baseUrl}/api/status`);
-}
-
-async function boardsFor(baseUrl) {
-  return await fetchJson(`${baseUrl}/api/boards`);
-}
-
-async function waitForStatus(baseUrl, timeoutMs = 15000) {
-  const started = Date.now();
-  let lastError = null;
-  while (Date.now() - started < timeoutMs) {
+async function waitForStatus(baseUrl, remaining) {
+  while (true) {
     try {
-      return await statusFor(baseUrl);
+      return await statusFor(baseUrl, remaining());
     } catch (error) {
-      lastError = error;
-      await new Promise((resolveWait) => setTimeout(resolveWait, 250));
+      unavailableStatus(error);
+      await new Promise((resolveWait) => setTimeout(resolveWait, Math.min(250, remaining())));
     }
   }
-  throw lastError ?? new Error("Timed out waiting for Planban.");
-}
-
-async function isPortOpen(port, timeoutMs = 750) {
-  return await new Promise((resolveProbe) => {
-    const socket = createConnection({ host: "127.0.0.1", port });
-    const finish = (open) => {
-      socket.removeAllListeners();
-      socket.destroy();
-      resolveProbe(open);
-    };
-    socket.setTimeout(timeoutMs);
-    socket.once("connect", () => finish(true));
-    socket.once("timeout", () => finish(false));
-    socket.once("error", () => finish(false));
-  });
-}
-
-async function boardUrl(baseUrl, status, cwd) {
-  const targetRepoId = repoIdFromCwd(cwd);
-  const statusRepoId = status.currentRepoId ?? status.repoId;
-
-  if (targetRepoId && statusRepoId === targetRepoId) {
-    return `${baseUrl}/boards/${encodeURIComponent(targetRepoId)}`;
-  }
-
-  const boards = await boardsFor(baseUrl).catch(() => null);
-  const boardList = Array.isArray(boards?.boards) ? boards.boards : null;
-
-  if (targetRepoId) {
-    const hasTargetBoard = boardList?.some((board) => board.repoId === targetRepoId) ?? statusRepoId === targetRepoId;
-    return hasTargetBoard ? `${baseUrl}/boards/${encodeURIComponent(targetRepoId)}` : `${baseUrl}/boards`;
-  }
-
-  if (boardList?.length === 1 && typeof boardList[0]?.repoId === "string") {
-    return `${baseUrl}/boards/${encodeURIComponent(boardList[0].repoId)}`;
-  }
-
-  if (boardList && boardList.length !== 1) return `${baseUrl}/boards`;
-
-  return statusRepoId ? `${baseUrl}/boards/${encodeURIComponent(statusRepoId)}` : `${baseUrl}/boards`;
 }
 
 async function launchBoard(args) {
@@ -463,7 +375,7 @@ async function launchBoard(args) {
   const port = optionalNumber(args.port, "port") ?? 4317;
   if (!Number.isInteger(port) || port <= 0) throw new Error("port must be a positive integer.");
   const baseUrl = `http://127.0.0.1:${port}`;
-  const existingStatus = await statusFor(baseUrl).catch(() => null);
+  const existingStatus = await statusFor(baseUrl).catch(unavailableStatus);
   if (existingStatus) {
     const url = await boardUrl(baseUrl, existingStatus, cwd);
     await verifyWebSurface(url);
@@ -471,7 +383,7 @@ async function launchBoard(args) {
   }
 
   if (await isPortOpen(port)) {
-    throw new Error(`Port ${port} is already in use by another service. Stop that process or choose a different Planban port.`);
+    throw new Error(`Port ${port} is in use, but what is listening there did not answer as Planban, so its identity is unverified. It may be a Planban that is busy or stuck. Try again, or choose a different Planban port.`);
   }
 
   const repoRoot = process.env.PLANBAN_REPO_ROOT ? resolve(process.env.PLANBAN_REPO_ROOT) : resolve(process.cwd());
@@ -488,9 +400,11 @@ async function launchBoard(args) {
   });
   child.unref();
 
-  const status = await waitForStatus(baseUrl);
-  const url = await boardUrl(baseUrl, status, cwd);
-  await verifyWebSurface(url);
+  const remaining = startupBudget();
+  const status = await waitForStatus(baseUrl, remaining);
+  const url = await boardUrl(baseUrl, status, cwd, remaining());
+  await verifyWebSurface(url, Math.min(1500, remaining()));
+  remaining();
   return verifiedLaunchResult({ cwd, port, started: true, url });
 }
 

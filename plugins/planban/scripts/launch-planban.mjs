@@ -1,13 +1,24 @@
 #!/usr/bin/env node
 import { spawn, spawnSync } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { createConnection } from "node:net";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolvePlanbanRuntime } from "./runtime-root.mjs";
-import { planbanProjectDir } from "./project-dir.mjs";
+import {
+  boardUrl, isPortOpen, monotonicMs, SERVICE_REFUSED_EXIT, SERVICE_TIMEOUT_EXIT, ServiceRefusal, ServiceTimeout, startupBudget,
+  statusFor, unavailableStatus, verifiedWebSurface, verifyWebSurface,
+} from "./local-service.mjs";
 import { ensureRuntimeDependencies } from "./runtime-dependencies.mjs";
+
+// Only this launcher receives the opening deadline. The server and its
+// future update restarts get independent lifetimes.
+let deadline = Infinity;
+function timeLeft(limit = Infinity) {
+  const ms = Math.min(limit, deadline - monotonicMs());
+  if (!(ms > 0)) throw new ServiceTimeout("Planban launch timed out. Try again.");
+  return ms;
+}
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const pluginRoot = resolve(scriptDir, "..");
@@ -32,6 +43,8 @@ function parseArgs(argv) {
       options.cwd = argv[++index] ?? options.cwd;
     } else if (arg === "--port") {
       options.port = Number(argv[++index] ?? options.port);
+    } else if (arg === "--launch-deadline-ms") {
+      deadline = Number(argv[++index]);
     } else if (arg === "--open") {
       options.open = true;
     } else if (arg === "--demo") {
@@ -76,37 +89,6 @@ Options:
 `);
 }
 
-async function fetchJson(url) {
-  const response = await fetch(url);
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  return await response.json();
-}
-
-async function statusFor(baseUrl) {
-  return await fetchJson(`${baseUrl}/api/status`);
-}
-
-async function boardsFor(baseUrl) {
-  return await fetchJson(`${baseUrl}/api/boards`);
-}
-
-async function webSurfaceHealthy(url) {
-  try {
-    const response = await fetch(url);
-    if (!response.ok) return false;
-    if (!(await response.text()).includes('<div id="root"></div>')) return false;
-    const parsedUrl = new URL(url);
-    const boardMatch = parsedUrl.pathname.match(/^\/boards\/([^/]+)$/u);
-    if (!boardMatch) return true;
-    const health = await fetch(`${parsedUrl.origin}/api/boards/${boardMatch[1]}/health`);
-    if (!health.ok) return false;
-    const payload = await health.json().catch(() => null);
-    return payload?.ok === true;
-  } catch {
-    return false;
-  }
-}
-
 export function launchLogPath(port) {
   if (process.env.PLANBAN_LAUNCH_LOG_FILE) return resolve(process.env.PLANBAN_LAUNCH_LOG_FILE);
   const planbanHome = process.env.PLANBAN_HOME ? resolve(process.env.PLANBAN_HOME) : join(homedir(), ".planban");
@@ -123,15 +105,14 @@ function launchLogTail(path) {
 }
 
 async function waitForDetachedServer({ baseUrl, child, cwd, logPath, timeoutMs = 15000 }) {
-  const started = Date.now();
-  let lastError = null;
+  const remaining = startupBudget(timeLeft(timeoutMs));
   let healthyChecks = 0;
   let spawnError = null;
   child.once("error", (error) => {
     spawnError = error;
   });
 
-  while (Date.now() - started < timeoutMs) {
+  while (true) {
     if (spawnError || child.exitCode !== null || child.signalCode !== null) {
       const exitSummary = spawnError?.message ?? (
         child.signalCode ? `terminated by ${child.signalCode}` : `exited with code ${child.exitCode}`
@@ -141,51 +122,28 @@ async function waitForDetachedServer({ baseUrl, child, cwd, logPath, timeoutMs =
     }
 
     try {
-      const status = await statusFor(baseUrl);
-      const url = await boardUrl(baseUrl, status, cwd);
-      if (await webSurfaceHealthy(url)) {
-        healthyChecks += 1;
-        if (healthyChecks >= 2) return { status, url };
-      } else {
-        healthyChecks = 0;
-        lastError = new Error(`Planban API is responding, but ${url} is not serving the web app`);
-      }
+      const status = await statusFor(baseUrl, remaining());
+      const url = await boardUrl(baseUrl, status, cwd, remaining());
+      await verifyWebSurface(url, remaining());
+      remaining();
+      if (++healthyChecks >= 2) return { status, url };
     } catch (error) {
+      unavailableStatus(error);
       healthyChecks = 0;
-      lastError = error;
     }
-    await new Promise((resolveWait) => setTimeout(resolveWait, 150));
+    await new Promise((resolveWait) => setTimeout(resolveWait, Math.min(150, remaining())));
   }
-
-  const log = launchLogTail(logPath);
-  const reason = lastError instanceof Error ? lastError.message : "server did not become healthy";
-  throw new Error(
-    `Timed out after ${timeoutMs}ms waiting for detached Planban server at ${baseUrl}: ${reason}.` +
-    (log ? ` Server log: ${log}` : ` See ${logPath}.`),
-  );
-}
-
-async function isPortOpen(port, timeoutMs = 750) {
-  return await new Promise((resolveProbe) => {
-    const socket = createConnection({ host: "127.0.0.1", port });
-    const finish = (open) => {
-      socket.removeAllListeners();
-      socket.destroy();
-      resolveProbe(open);
-    };
-    socket.setTimeout(timeoutMs);
-    socket.once("connect", () => finish(true));
-    socket.once("timeout", () => finish(false));
-    socket.once("error", () => finish(false));
-  });
 }
 
 function listenerPids(port) {
   if (process.platform === "win32") return [];
   const result = spawnSync("lsof", [`-tiTCP:${port}`, "-sTCP:LISTEN"], {
     encoding: "utf8",
+    timeout: timeLeft(5000),
   });
-  if (result.status !== 0 && !result.stdout.trim()) return [];
+  timeLeft();
+  if (result.error?.code === "ETIMEDOUT") throw new ServiceTimeout("Planban listener lookup timed out. Try again.");
+  if (result.status !== 0) return [];
   return result.stdout
     .split(/\s+/u)
     .map((entry) => Number.parseInt(entry, 10))
@@ -196,6 +154,7 @@ async function terminatePortListeners(port) {
   const pids = listenerPids(port);
   if (pids.length === 0) return false;
   for (const pid of pids) {
+    timeLeft();
     try {
       process.kill(pid, "SIGTERM");
     } catch {
@@ -203,13 +162,14 @@ async function terminatePortListeners(port) {
     }
   }
 
-  const started = Date.now();
-  while (Date.now() - started < 3000) {
-    if (!await isPortOpen(port, 100)) return true;
-    await new Promise((resolveWait) => setTimeout(resolveWait, 100));
+  const started = monotonicMs();
+  while (monotonicMs() - started < 3000) {
+    if (!await isPortOpen(port, timeLeft(100))) return true;
+    await new Promise((resolveWait) => setTimeout(resolveWait, timeLeft(100)));
   }
 
   for (const pid of pids) {
+    timeLeft();
     try {
       process.kill(pid, "SIGKILL");
     } catch {
@@ -217,46 +177,12 @@ async function terminatePortListeners(port) {
     }
   }
 
-  const killStarted = Date.now();
-  while (Date.now() - killStarted < 1000) {
-    if (!await isPortOpen(port, 100)) return true;
-    await new Promise((resolveWait) => setTimeout(resolveWait, 100));
+  const killStarted = monotonicMs();
+  while (monotonicMs() - killStarted < 1000) {
+    if (!await isPortOpen(port, timeLeft(100))) return true;
+    await new Promise((resolveWait) => setTimeout(resolveWait, timeLeft(100)));
   }
   return false;
-}
-
-function repoIdFromCwd(cwd) {
-  try {
-    const manifest = JSON.parse(readFileSync(resolve(planbanProjectDir(cwd), ".planban/project.json"), "utf8"));
-    return typeof manifest.repoId === "string" && manifest.repoId.trim() ? manifest.repoId.trim() : null;
-  } catch {
-    return null;
-  }
-}
-
-async function boardUrl(baseUrl, status, cwd) {
-  const targetRepoId = repoIdFromCwd(cwd);
-  const statusRepoId = status.currentRepoId ?? status.repoId;
-
-  if (targetRepoId && statusRepoId === targetRepoId) {
-    return `${baseUrl}/boards/${encodeURIComponent(targetRepoId)}`;
-  }
-
-  const boards = await boardsFor(baseUrl).catch(() => null);
-  const boardList = Array.isArray(boards?.boards) ? boards.boards : null;
-
-  if (targetRepoId) {
-    const hasTargetBoard = boardList?.some((board) => board.repoId === targetRepoId) ?? statusRepoId === targetRepoId;
-    return hasTargetBoard ? `${baseUrl}/boards/${encodeURIComponent(targetRepoId)}` : `${baseUrl}/boards`;
-  }
-
-  if (boardList?.length === 1 && typeof boardList[0]?.repoId === "string") {
-    return `${baseUrl}/boards/${encodeURIComponent(boardList[0].repoId)}`;
-  }
-
-  if (boardList && boardList.length !== 1) return `${baseUrl}/boards`;
-
-  return statusRepoId ? `${baseUrl}/boards/${encodeURIComponent(statusRepoId)}` : `${baseUrl}/boards`;
 }
 
 function tutorialUrl(baseUrl) {
@@ -284,11 +210,13 @@ async function main() {
   if (!existsSync(cliPath)) {
     throw new Error(`Planban CLI not found at ${cliPath}`);
   }
+  timeLeft();
   await ensureRuntimeDependencies(runtimeRoot);
 
   let cwd = resolve(options.cwd);
   if (options.demo) {
     const demo = await new Promise((resolveDemo, rejectDemo) => {
+      timeLeft();
       const child = spawn(process.execPath, [cliPath, "demo", "--output", "json"], {
         cwd: runtimeRoot,
         stdio: ["ignore", "pipe", "pipe"],
@@ -312,10 +240,11 @@ async function main() {
     cwd = demo.cwd;
   }
 
-  const existingStatus = await statusFor(baseUrl).catch(() => null);
+  const existingStatus = await statusFor(baseUrl, timeLeft(5000)).catch(unavailableStatus);
   if (existingStatus) {
-    const url = options.tutorial ? tutorialUrl(baseUrl) : await boardUrl(baseUrl, existingStatus, cwd);
-    if (await webSurfaceHealthy(url)) {
+    const url = options.tutorial ? tutorialUrl(baseUrl) : await boardUrl(baseUrl, existingStatus, cwd, timeLeft(5000));
+    if (await verifiedWebSurface(url, timeLeft(5000))) {
+      timeLeft();
       if (options.open) openUrl(url);
       process.stdout.write(`Planban already running at ${url}\n`);
       return;
@@ -330,18 +259,20 @@ async function main() {
     }
   }
 
-  if (await isPortOpen(options.port)) {
-    throw new Error(`Port ${options.port} is already in use by another service. Stop that process or choose a different Planban port.`);
+  if (await isPortOpen(options.port, timeLeft(750))) {
+    throw new Error(`Port ${options.port} is in use, but what is listening there did not answer as Planban, so its identity is unverified. It may be a Planban that is busy or stuck. Try again, or choose a different Planban port.`);
   }
 
   const args = [cliPath, "serve", "--cwd", cwd, "--port", String(options.port)];
   if (shouldUseBuiltBundle) args.push("--no-vite");
 
+  timeLeft();
   const logPath = launchLogPath(options.port);
   mkdirSync(dirname(logPath), { recursive: true });
   const logFd = openSync(logPath, "w");
   let child;
   try {
+    timeLeft();
     child = spawn(process.execPath, args, {
       cwd: runtimeRoot,
       detached: true,
@@ -360,16 +291,16 @@ async function main() {
       writeFileSync(process.env.PLANBAN_VERIFIER_SPAWN_PID_FILE, String(child.pid), "utf8");
     }
     ready = await waitForDetachedServer({ baseUrl, child, cwd, logPath });
-  } catch (error) {
-    if (child.pid && child.exitCode === null) child.kill("SIGTERM");
-    throw error;
+  } finally {
+    // Failure to confirm readiness is not evidence of a stale listener.
+    child.unref();
   }
 
+  timeLeft();
   if (process.env.PLANBAN_RESTART_PID_FILE && child.pid) {
     mkdirSync(dirname(process.env.PLANBAN_RESTART_PID_FILE), { recursive: true });
     writeFileSync(process.env.PLANBAN_RESTART_PID_FILE, String(child.pid), "utf8");
   }
-  child.unref();
 
   const url = options.tutorial ? tutorialUrl(baseUrl) : ready.url;
   if (options.open) openUrl(url);
@@ -389,6 +320,6 @@ if (isMainModule()) {
   main().catch((error) => {
     const message = error instanceof Error ? error.message : String(error);
     process.stderr.write(`${message}\n`);
-    process.exitCode = 1;
+    process.exitCode = error instanceof ServiceTimeout ? SERVICE_TIMEOUT_EXIT : error instanceof ServiceRefusal ? SERVICE_REFUSED_EXIT : 1;
   });
 }
