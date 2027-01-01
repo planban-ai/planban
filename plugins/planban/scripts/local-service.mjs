@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { createConnection } from "node:net";
 import { resolve } from "node:path";
+import { hrtime } from "node:process";
 import { planbanProjectDir } from "./project-dir.mjs";
 
 // Only a broken web app allows listener replacement. A board can refuse
@@ -11,6 +12,9 @@ export class ServiceTimeout extends Error {}
 // Preserve the timeout across the launcher subprocess boundary.
 export const SERVICE_TIMEOUT_EXIT = 124;
 export const SERVICE_REFUSED_EXIT = 2;
+
+// The opener and its child share the system monotonic clock.
+export const monotonicMs = () => Number(hrtime.bigint() / 1_000_000n);
 
 export function startupBudget(timeoutMs = 15000) {
   const end = performance.now() + timeoutMs;

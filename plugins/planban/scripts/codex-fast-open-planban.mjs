@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { resolvePlanbanRuntime } from "./runtime-root.mjs";
 import {
-  boardUrl, SERVICE_REFUSED_EXIT, SERVICE_TIMEOUT_EXIT, ServiceRefusal, ServiceTimeout,
+  boardUrl, monotonicMs, SERVICE_REFUSED_EXIT, SERVICE_TIMEOUT_EXIT, ServiceRefusal, ServiceTimeout,
   statusFor, unavailableStatus, verifiedWebSurface,
 } from "./local-service.mjs";
 import { fileURLToPath } from "node:url";
@@ -44,10 +44,11 @@ function processEnv() {
 function runTimed(command, args, options = {}) {
   return new Promise((resolveRun) => {
     const started = performance.now();
-    const deadline = Date.now() + options.timeoutMs;
+    const deadline = monotonicMs() + options.timeoutMs;
+    if (options.timeoutMs) args.push("--launch-deadline-ms", String(deadline));
     const child = spawn(command, args, {
       cwd: options.cwd ?? resolveRuntimeRoot(),
-      env: { ...processEnv(), ...(options.env ?? {}), PLANBAN_LAUNCH_DEADLINE_MS: String(deadline) },
+      env: { ...processEnv(), ...(options.env ?? {}) },
       stdio: ["ignore", "pipe", "pipe"],
     });
     let stdout = "";
@@ -72,7 +73,7 @@ function runTimed(command, args, options = {}) {
         child.stdout.unref();
         child.stderr.unref();
         finish({ ok: false, exitCode: SERVICE_TIMEOUT_EXIT, error: "Planban launch timed out. Try again." });
-      }, Math.max(0, deadline - Date.now()))
+      }, Math.max(0, deadline - monotonicMs()))
       : null;
 
     child.stdout.setEncoding("utf8");

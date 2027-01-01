@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -15,6 +15,7 @@ const health = "/api/boards/sample/health";
 type Mode = "mcp" | "reuse" | "startup" | "mcp-startup" | "codex";
 async function launch(mode: Mode, stall: string, {
   manifest = true, delays = {} as Record<string, number[]>, failures = 0, close = false,
+  restart = false, noTimer = false, clockShift = 0,
   short = false, malformed = false, lookupDelay = 0, httpStatus = 0, portOpen = false, indexFailure = false,
 } = {}) {
   const mcp = mode.startsWith("mcp");
@@ -64,18 +65,23 @@ async function launch(mode: Mode, stall: string, {
       import { openPlanbanBoardInCodexBrowser } from "./plugins/planban/scripts/codex-fast-open-planban.mjs";
       await openPlanbanBoardInCodexBrowser({
         cwd: process.argv[1], port: Number(process.argv[2]),
-        ${short ? "statusTimeoutMs: 800, launchTimeoutMs: 3500," : ""}
+        ${noTimer ? "launchTimeoutMs: 0," : short ? "statusTimeoutMs: 800, launchTimeoutMs: 3500," : ""}
         presentUrl: async ({ url, urlVerified }) => { console.log("present", url, urlVerified); return {}; },
       }).catch(error => { console.error(error.message); process.exitCode = 1; });
     `, cwd, String(port)] : mcp ? ["plugins/planban/scripts/start-planban-mcp.mjs"] :
       ["plugins/planban/scripts/launch-planban.mjs", "--cwd", cwd, "--port", String(port)];
-    const child = spawn(process.execPath, ["--import", "./tests/fixtures/launcher-processes.mjs", ...args], {
+    const preload = ["--import", "./tests/fixtures/launcher-processes.mjs"];
+    const child = spawn(process.execPath, [...preload, ...args], {
+      stdio: restart ? ["pipe", "pipe", "pipe", "ipc"] : "pipe",
       env: {
-        ...process.env, TEST_PORT_OPEN: portOpen ? "1" : "", TEST_LOOKUP_DELAY: String(lookupDelay),
+        ...process.env, TEST_RESTART: restart ? "1" : "", TEST_CLOCK_SHIFT: String(clockShift),
+        TEST_PORT_OPEN: portOpen ? "1" : "", TEST_LOOKUP_DELAY: String(lookupDelay),
         PLANBAN_HOME: join(cwd, "home"), PLANBAN_REPO_ROOT: process.cwd(),
       },
       timeout: 22000,
     });
+    let server: { env: NodeJS.ProcessEnv; args: string[] } | undefined;
+    child.on("message", message => { server = message as typeof server; });
     let output = "";
     child.stdout.on("data", chunk => output += chunk);
     child.stderr.on("data", chunk => output += chunk);
@@ -87,6 +93,31 @@ async function launch(mode: Mode, stall: string, {
       child.once("close", resolve);
     });
     assert.notEqual(code, null, `launcher hung: ${output}`);
+    if (restart) {
+      assert.match(output, /present .*sample true/u);
+      assert.ok(server, "expected a server spawn");
+      // Repeat the update handoff with the actual serve environment after
+      // the original opening deadline. The helper can exit before its child.
+      await new Promise(resolve => setTimeout(resolve, short ? 3500 : 15000));
+      failures = 1;
+      stall = "";
+      paths.length = 0;
+      const log = join(cwd, "restart.log");
+      const helper = spawn(process.execPath, [...preload, "scripts/restart-planban-after-update.mjs",
+        "--parent-pid", "456", "--cwd", cwd, "--port", String(port)], {
+        env: { ...server.env, PLANBAN_RESTART_LOG_FILE: log, TEST_RESTART: "" },
+        timeout: 22000,
+      });
+      await new Promise<void>((resolve, reject) => {
+        helper.once("error", reject);
+        helper.once("close", () => resolve());
+      });
+      const result = readFileSync(log, "utf8");
+      assert.match(result, /spawn\s+Planban started at .*boards\/sample/u);
+      assert.deepEqual(paths, [status, status, list, page, health, status, list, page, health]);
+      assert.equal("PLANBAN_LAUNCH_DEADLINE_MS" in server.env, false);
+      assert.equal(server.args.some(arg => arg.includes("deadline")), false);
+    }
     return { code, output, paths };
   } finally {
     timers.forEach(clearTimeout);
@@ -293,4 +324,31 @@ describe("launcher policy", { concurrency: 6 }, () => {
       });
     }
   }
+});
+
+describe("opening deadline", { concurrency: 5 }, () => {
+  for (const short of [true, false]) {
+    for (const replace of [false, true]) {
+      if (replace && process.platform === "win32") continue;
+      test(`update can restart after Codex opens (short=${short}, replace=${replace})`, async () => {
+        await launch("codex", replace ? "stale" : "", { restart: true, short, failures: replace ? 1 : 2 });
+      });
+    }
+  }
+  test("a forward clock change cannot shorten the launch", async () => {
+    const { output } = await launch("codex", "", { short: true, clockShift: 5000, failures: 2 });
+    assert.match(output, /present .*sample true/u);
+  });
+  test("a backward clock change cannot extend the launch", async () => {
+    const { output } = await launch("codex", page, {
+      short: true, clockShift: -5000, failures: 1, delays: { [page]: [3900] }, httpStatus: 503,
+    });
+    assert.match(output, /timed out/iu);
+    assert.match(output, /launcher closed/u);
+    assert.doesNotMatch(output, /lookup|stop|spawn|present/iu);
+  });
+  test("disabling the Codex timer allows a cold open", async () => {
+    const { output } = await launch("codex", "", { noTimer: true, failures: 2 });
+    assert.match(output, /present .*sample true/u);
+  });
 });

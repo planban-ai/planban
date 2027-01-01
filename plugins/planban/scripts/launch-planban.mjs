@@ -6,15 +6,16 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolvePlanbanRuntime } from "./runtime-root.mjs";
 import {
-  boardUrl, isPortOpen, SERVICE_REFUSED_EXIT, SERVICE_TIMEOUT_EXIT, ServiceRefusal, ServiceTimeout, startupBudget,
+  boardUrl, isPortOpen, monotonicMs, SERVICE_REFUSED_EXIT, SERVICE_TIMEOUT_EXIT, ServiceRefusal, ServiceTimeout, startupBudget,
   statusFor, unavailableStatus, verifiedWebSurface, verifyWebSurface,
 } from "./local-service.mjs";
 import { ensureRuntimeDependencies } from "./runtime-dependencies.mjs";
 
-// The parent and launcher share an absolute deadline, including spawn time.
-const deadline = Number(process.env.PLANBAN_LAUNCH_DEADLINE_MS ?? Infinity);
+// Only this launcher receives the opening deadline. The server and its
+// future update restarts get independent lifetimes.
+let deadline = Infinity;
 function timeLeft(limit = Infinity) {
-  const ms = Math.min(limit, deadline - Date.now());
+  const ms = Math.min(limit, deadline - monotonicMs());
   if (!(ms > 0)) throw new ServiceTimeout("Planban launch timed out. Try again.");
   return ms;
 }
@@ -42,6 +43,8 @@ function parseArgs(argv) {
       options.cwd = argv[++index] ?? options.cwd;
     } else if (arg === "--port") {
       options.port = Number(argv[++index] ?? options.port);
+    } else if (arg === "--launch-deadline-ms") {
+      deadline = Number(argv[++index]);
     } else if (arg === "--open") {
       options.open = true;
     } else if (arg === "--demo") {
@@ -159,8 +162,8 @@ async function terminatePortListeners(port) {
     }
   }
 
-  const started = Date.now();
-  while (Date.now() - started < 3000) {
+  const started = monotonicMs();
+  while (monotonicMs() - started < 3000) {
     if (!await isPortOpen(port, timeLeft(100))) return true;
     await new Promise((resolveWait) => setTimeout(resolveWait, timeLeft(100)));
   }
@@ -174,8 +177,8 @@ async function terminatePortListeners(port) {
     }
   }
 
-  const killStarted = Date.now();
-  while (Date.now() - killStarted < 1000) {
+  const killStarted = monotonicMs();
+  while (monotonicMs() - killStarted < 1000) {
     if (!await isPortOpen(port, timeLeft(100))) return true;
     await new Promise((resolveWait) => setTimeout(resolveWait, timeLeft(100)));
   }

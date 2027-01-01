@@ -5,6 +5,10 @@ import { EventEmitter } from "node:events";
 import { syncBuiltinESMExports } from "node:module";
 import net from "node:net";
 
+if (process.argv[1]?.endsWith("launch-planban.mjs") && process.env.TEST_CLOCK_SHIFT) {
+  const now = Date.now;
+  Date.now = () => now() + Number(process.env.TEST_CLOCK_SHIFT);
+}
 children.spawnSync = (command) => {
   console.error("lookup", command);
   const delay = Number(process.env.TEST_LOOKUP_DELAY);
@@ -16,13 +20,20 @@ const spawn = children.spawn;
 children.spawn = (command, args, options) => {
   // Fast open can invoke the actual launcher, which needs these same stubs.
   if (command === process.execPath && args[0].endsWith("launch-planban.mjs")) {
-    const launcher = spawn(command, ["--import", import.meta.url, ...args], options);
+    const capture = process.env.TEST_RESTART === "1";
+    const launcher = spawn(command, ["--import", import.meta.url, ...args], capture
+      ? { ...options, stdio: [...options.stdio, "ipc"] }
+      : options);
+    if (capture) launcher.on("message", message => process.send(message));
     // Observe late actions even if fast open releases the child handles.
     launcher.unref = () => {};
     launcher.kill = () => { console.error("stop launcher"); return true; };
     launcher.once("close", () => console.error("launcher closed"));
-    launcher.stderr.pipe(process.stderr, { end: false });
+    launcher.stderr?.pipe(process.stderr, { end: false });
     return launcher;
+  }
+  if (args[1] === "serve" && process.env.TEST_RESTART === "1") {
+    process.send?.({ env: options.env ?? process.env, args });
   }
   console.error("spawn");
   return Object.assign(new EventEmitter(), {
