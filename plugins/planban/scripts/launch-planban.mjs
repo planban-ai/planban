@@ -6,7 +6,7 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolvePlanbanRuntime } from "./runtime-root.mjs";
-import { boardUrl, ServiceTimeout, statusFor, unavailableUnlessTimeout, verifyWebSurface } from "./local-service.mjs";
+import { boardUrl, SERVICE_TIMEOUT_EXIT, ServiceTimeout, startupBudget, statusFor, unavailableUnlessTimeout, verifiedWebSurface, verifyWebSurface } from "./local-service.mjs";
 import { ensureRuntimeDependencies } from "./runtime-dependencies.mjs";
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
@@ -76,16 +76,6 @@ Options:
 `);
 }
 
-async function webSurfaceHealthy(url) {
-  try {
-    await verifyWebSurface(url, 5000);
-    return true;
-  } catch (error) {
-    if (error instanceof ServiceTimeout) throw error;
-    return false;
-  }
-}
-
 export function launchLogPath(port) {
   if (process.env.PLANBAN_LAUNCH_LOG_FILE) return resolve(process.env.PLANBAN_LAUNCH_LOG_FILE);
   const planbanHome = process.env.PLANBAN_HOME ? resolve(process.env.PLANBAN_HOME) : join(homedir(), ".planban");
@@ -102,15 +92,14 @@ function launchLogTail(path) {
 }
 
 async function waitForDetachedServer({ baseUrl, child, cwd, logPath, timeoutMs = 15000 }) {
-  const started = Date.now();
-  let lastError = null;
+  const remaining = startupBudget(timeoutMs);
   let healthyChecks = 0;
   let spawnError = null;
   child.once("error", (error) => {
     spawnError = error;
   });
 
-  while (Date.now() - started < timeoutMs) {
+  while (true) {
     if (spawnError || child.exitCode !== null || child.signalCode !== null) {
       const exitSummary = spawnError?.message ?? (
         child.signalCode ? `terminated by ${child.signalCode}` : `exited with code ${child.exitCode}`
@@ -120,29 +109,17 @@ async function waitForDetachedServer({ baseUrl, child, cwd, logPath, timeoutMs =
     }
 
     try {
-      const status = await statusFor(baseUrl);
-      const url = await boardUrl(baseUrl, status, cwd);
-      if (await webSurfaceHealthy(url)) {
-        healthyChecks += 1;
-        if (healthyChecks >= 2) return { status, url };
-      } else {
-        healthyChecks = 0;
-        lastError = new Error(`Planban API is responding, but ${url} is not serving the web app`);
-      }
+      const status = await statusFor(baseUrl, remaining());
+      const url = await boardUrl(baseUrl, status, cwd, remaining());
+      await verifyWebSurface(url, remaining());
+      remaining();
+      if (++healthyChecks >= 2) return { status, url };
     } catch (error) {
       if (error instanceof ServiceTimeout) throw error;
       healthyChecks = 0;
-      lastError = error;
     }
-    await new Promise((resolveWait) => setTimeout(resolveWait, 150));
+    await new Promise((resolveWait) => setTimeout(resolveWait, Math.min(150, remaining())));
   }
-
-  const log = launchLogTail(logPath);
-  const reason = lastError instanceof Error ? lastError.message : "server did not become healthy";
-  throw new Error(
-    `Timed out after ${timeoutMs}ms waiting for detached Planban server at ${baseUrl}: ${reason}.` +
-    (log ? ` Server log: ${log}` : ` See ${logPath}.`),
-  );
 }
 
 async function isPortOpen(port, timeoutMs = 750) {
@@ -261,7 +238,7 @@ async function main() {
   const existingStatus = await statusFor(baseUrl).catch(unavailableUnlessTimeout);
   if (existingStatus) {
     const url = options.tutorial ? tutorialUrl(baseUrl) : await boardUrl(baseUrl, existingStatus, cwd);
-    if (await webSurfaceHealthy(url)) {
+    if (await verifiedWebSurface(url, 5000)) {
       if (options.open) openUrl(url);
       process.stdout.write(`Planban already running at ${url}\n`);
       return;
@@ -306,17 +283,15 @@ async function main() {
       writeFileSync(process.env.PLANBAN_VERIFIER_SPAWN_PID_FILE, String(child.pid), "utf8");
     }
     ready = await waitForDetachedServer({ baseUrl, child, cwd, logPath });
-  } catch (error) {
-    if (error instanceof ServiceTimeout) child.unref();
-    else if (child.pid && child.exitCode === null) child.kill("SIGTERM");
-    throw error;
+  } finally {
+    // Failure to confirm readiness is not evidence of a stale listener.
+    child.unref();
   }
 
   if (process.env.PLANBAN_RESTART_PID_FILE && child.pid) {
     mkdirSync(dirname(process.env.PLANBAN_RESTART_PID_FILE), { recursive: true });
     writeFileSync(process.env.PLANBAN_RESTART_PID_FILE, String(child.pid), "utf8");
   }
-  child.unref();
 
   const url = options.tutorial ? tutorialUrl(baseUrl) : ready.url;
   if (options.open) openUrl(url);
@@ -336,6 +311,6 @@ if (isMainModule()) {
   main().catch((error) => {
     const message = error instanceof Error ? error.message : String(error);
     process.stderr.write(`${message}\n`);
-    process.exitCode = 1;
+    process.exitCode = error instanceof ServiceTimeout ? SERVICE_TIMEOUT_EXIT : 1;
   });
 }

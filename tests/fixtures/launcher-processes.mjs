@@ -10,7 +10,14 @@ children.spawnSync = (command) => {
   return { status: 0, stdout: "123\n" };
 };
 process.kill = (pid, signal) => console.error("stop", pid, signal);
-children.spawn = () => {
+const spawn = children.spawn;
+children.spawn = (command, args, options) => {
+  // Fast open can invoke the actual launcher, which needs these same stubs.
+  if (command === process.execPath && args[0].endsWith("launch-planban.mjs")) {
+    const launcher = spawn(command, ["--import", import.meta.url, ...args], options);
+    launcher.stderr.pipe(process.stderr, { end: false });
+    return launcher;
+  }
   console.error("spawn");
   return Object.assign(new EventEmitter(), {
     pid: 456, exitCode: null, signalCode: null,
@@ -20,7 +27,9 @@ children.spawn = () => {
 };
 net.createConnection = () => {
   const socket = Object.assign(new EventEmitter(), { setTimeout() {}, destroy() {} });
-  queueMicrotask(() => socket.emit("error", new Error("closed")));
+  queueMicrotask(() => process.env.TEST_PORT_OPEN
+    ? socket.emit("connect")
+    : socket.emit("error", new Error("closed")));
   return socket;
 };
 syncBuiltinESMExports();

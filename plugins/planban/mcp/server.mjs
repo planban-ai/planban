@@ -5,7 +5,7 @@ import { createConnection } from "node:net";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { resolvePlanbanRuntime } from "../scripts/runtime-root.mjs";
-import { boardUrl, repoIdFromCwd, ServiceTimeout, statusFor, unavailableUnlessTimeout, verifyWebSurface } from "../scripts/local-service.mjs";
+import { boardUrl, repoIdFromCwd, ServiceTimeout, startupBudget, statusFor, unavailableUnlessTimeout, verifyWebSurface } from "../scripts/local-service.mjs";
 import { planbanActivityBaseUrl, startPlanbanMcpActivity } from "./activity.mjs";
 
 const PLUGIN_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -357,19 +357,15 @@ function verifiedLaunchResult({ cwd, port, started, url }) {
   };
 }
 
-async function waitForStatus(baseUrl, timeoutMs = 15000) {
-  const started = Date.now();
-  let lastError = null;
-  while (Date.now() - started < timeoutMs) {
+async function waitForStatus(baseUrl, remaining) {
+  while (true) {
     try {
-      return await statusFor(baseUrl);
+      return await statusFor(baseUrl, remaining());
     } catch (error) {
       if (error instanceof ServiceTimeout) throw error;
-      lastError = error;
-      await new Promise((resolveWait) => setTimeout(resolveWait, 250));
+      await new Promise((resolveWait) => setTimeout(resolveWait, Math.min(250, remaining())));
     }
   }
-  throw lastError ?? new Error("Timed out waiting for Planban.");
 }
 
 async function isPortOpen(port, timeoutMs = 750) {
@@ -417,9 +413,11 @@ async function launchBoard(args) {
   });
   child.unref();
 
-  const status = await waitForStatus(baseUrl);
-  const url = await boardUrl(baseUrl, status, cwd);
-  await verifyWebSurface(url);
+  const remaining = startupBudget();
+  const status = await waitForStatus(baseUrl, remaining);
+  const url = await boardUrl(baseUrl, status, cwd, remaining());
+  await verifyWebSurface(url, Math.min(1500, remaining()));
+  remaining();
   return verifiedLaunchResult({ cwd, port, started: true, url });
 }
 
