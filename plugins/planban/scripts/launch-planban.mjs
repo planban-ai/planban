@@ -6,7 +6,7 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolvePlanbanRuntime } from "./runtime-root.mjs";
-import { planbanProjectDir } from "./project-dir.mjs";
+import { boardUrl, ServiceTimeout, statusFor, unavailableUnlessTimeout, verifyWebSurface } from "./local-service.mjs";
 import { ensureRuntimeDependencies } from "./runtime-dependencies.mjs";
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
@@ -76,33 +76,12 @@ Options:
 `);
 }
 
-async function fetchJson(url) {
-  const response = await fetch(url, { signal: AbortSignal.timeout(5000) });
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  return await response.json();
-}
-
-async function statusFor(baseUrl) {
-  return await fetchJson(`${baseUrl}/api/status`);
-}
-
-async function boardsFor(baseUrl) {
-  return await fetchJson(`${baseUrl}/api/boards`);
-}
-
 async function webSurfaceHealthy(url) {
   try {
-    const response = await fetch(url);
-    if (!response.ok) return false;
-    if (!(await response.text()).includes('<div id="root"></div>')) return false;
-    const parsedUrl = new URL(url);
-    const boardMatch = parsedUrl.pathname.match(/^\/boards\/([^/]+)$/u);
-    if (!boardMatch) return true;
-    const health = await fetch(`${parsedUrl.origin}/api/boards/${boardMatch[1]}/health`);
-    if (!health.ok) return false;
-    const payload = await health.json().catch(() => null);
-    return payload?.ok === true;
-  } catch {
+    await verifyWebSurface(url, 5000);
+    return true;
+  } catch (error) {
+    if (error instanceof ServiceTimeout) throw error;
     return false;
   }
 }
@@ -151,6 +130,7 @@ async function waitForDetachedServer({ baseUrl, child, cwd, logPath, timeoutMs =
         lastError = new Error(`Planban API is responding, but ${url} is not serving the web app`);
       }
     } catch (error) {
+      if (error instanceof ServiceTimeout) throw error;
       healthyChecks = 0;
       lastError = error;
     }
@@ -225,40 +205,6 @@ async function terminatePortListeners(port) {
   return false;
 }
 
-function repoIdFromCwd(cwd) {
-  try {
-    const manifest = JSON.parse(readFileSync(resolve(planbanProjectDir(cwd), ".planban/project.json"), "utf8"));
-    return typeof manifest.repoId === "string" && manifest.repoId.trim() ? manifest.repoId.trim() : null;
-  } catch {
-    return null;
-  }
-}
-
-async function boardUrl(baseUrl, status, cwd) {
-  const targetRepoId = repoIdFromCwd(cwd);
-  const statusRepoId = status.currentRepoId ?? status.repoId;
-
-  if (targetRepoId && statusRepoId === targetRepoId) {
-    return `${baseUrl}/boards/${encodeURIComponent(targetRepoId)}`;
-  }
-
-  const boards = await boardsFor(baseUrl).catch(() => null);
-  const boardList = Array.isArray(boards?.boards) ? boards.boards : null;
-
-  if (targetRepoId) {
-    const hasTargetBoard = boardList?.some((board) => board.repoId === targetRepoId) ?? statusRepoId === targetRepoId;
-    return hasTargetBoard ? `${baseUrl}/boards/${encodeURIComponent(targetRepoId)}` : `${baseUrl}/boards`;
-  }
-
-  if (boardList?.length === 1 && typeof boardList[0]?.repoId === "string") {
-    return `${baseUrl}/boards/${encodeURIComponent(boardList[0].repoId)}`;
-  }
-
-  if (boardList && boardList.length !== 1) return `${baseUrl}/boards`;
-
-  return statusRepoId ? `${baseUrl}/boards/${encodeURIComponent(statusRepoId)}` : `${baseUrl}/boards`;
-}
-
 function tutorialUrl(baseUrl) {
   return `${baseUrl}/tutorial?mode=first-run`;
 }
@@ -312,7 +258,7 @@ async function main() {
     cwd = demo.cwd;
   }
 
-  const existingStatus = await statusFor(baseUrl).catch(() => null);
+  const existingStatus = await statusFor(baseUrl).catch(unavailableUnlessTimeout);
   if (existingStatus) {
     const url = options.tutorial ? tutorialUrl(baseUrl) : await boardUrl(baseUrl, existingStatus, cwd);
     if (await webSurfaceHealthy(url)) {
@@ -361,7 +307,8 @@ async function main() {
     }
     ready = await waitForDetachedServer({ baseUrl, child, cwd, logPath });
   } catch (error) {
-    if (child.pid && child.exitCode === null) child.kill("SIGTERM");
+    if (error instanceof ServiceTimeout) child.unref();
+    else if (child.pid && child.exitCode === null) child.kill("SIGTERM");
     throw error;
   }
 

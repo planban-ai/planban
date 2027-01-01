@@ -1,11 +1,11 @@
 import { spawn } from "node:child_process";
 import readline from "node:readline";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { createConnection } from "node:net";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { resolvePlanbanRuntime } from "../scripts/runtime-root.mjs";
-import { planbanProjectDir } from "../scripts/project-dir.mjs";
+import { boardUrl, repoIdFromCwd, ServiceTimeout, statusFor, unavailableUnlessTimeout, verifyWebSurface } from "../scripts/local-service.mjs";
 import { planbanActivityBaseUrl, startPlanbanMcpActivity } from "./activity.mjs";
 
 const PLUGIN_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -220,9 +220,6 @@ function compactBoardSummary(state) {
 
 const DEFAULT_BOARD_ORIGIN = "http://127.0.0.1:4317";
 const BOARD_URL_PROBE_TIMEOUT_MS = 600;
-// Requests are handled one at a time, so one local call that never ends would hold up every later one.
-const LOCAL_SERVICE_TIMEOUT_MS = 5000;
-
 function boardOrigin() {
   try {
     return planbanActivityBaseUrl(process.env);
@@ -331,44 +328,6 @@ function findCard(state, cardId) {
   return card;
 }
 
-function repoIdFromCwd(cwd) {
-  try {
-    const manifest = JSON.parse(readFileSync(resolve(planbanProjectDir(cwd), ".planban/project.json"), "utf8"));
-    return typeof manifest.repoId === "string" && manifest.repoId.trim() ? manifest.repoId.trim() : null;
-  } catch {
-    return null;
-  }
-}
-
-async function fetchJson(url) {
-  const response = await fetch(url, { signal: AbortSignal.timeout(LOCAL_SERVICE_TIMEOUT_MS) });
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  return await response.json();
-}
-
-async function verifyWebSurface(url, timeoutMs = 1500) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const response = await fetch(url, { signal: controller.signal });
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const body = await response.text();
-    if (!body.includes('<div id="root"></div>')) throw new Error("response is not the Planban web surface");
-    const parsedUrl = new URL(url);
-    const boardMatch = parsedUrl.pathname.match(/^\/boards\/([^/]+)$/u);
-    if (boardMatch) {
-      const health = await fetch(`${parsedUrl.origin}/api/boards/${boardMatch[1]}/health`, { signal: controller.signal });
-      if (!health.ok) throw new Error(`board health returned HTTP ${health.status}`);
-      const payload = await health.json().catch(() => null);
-      if (payload?.ok !== true) throw new Error("board health response was invalid");
-    }
-  } catch (error) {
-    throw new Error(`Planban service resolved ${url}, but URL verification failed: ${error instanceof Error ? error.message : String(error)}`);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 function verifiedLaunchResult({ cwd, port, started, url }) {
   return {
     ok: true,
@@ -398,14 +357,6 @@ function verifiedLaunchResult({ cwd, port, started, url }) {
   };
 }
 
-async function statusFor(baseUrl) {
-  return await fetchJson(`${baseUrl}/api/status`);
-}
-
-async function boardsFor(baseUrl) {
-  return await fetchJson(`${baseUrl}/api/boards`);
-}
-
 async function waitForStatus(baseUrl, timeoutMs = 15000) {
   const started = Date.now();
   let lastError = null;
@@ -413,6 +364,7 @@ async function waitForStatus(baseUrl, timeoutMs = 15000) {
     try {
       return await statusFor(baseUrl);
     } catch (error) {
+      if (error instanceof ServiceTimeout) throw error;
       lastError = error;
       await new Promise((resolveWait) => setTimeout(resolveWait, 250));
     }
@@ -435,37 +387,12 @@ async function isPortOpen(port, timeoutMs = 750) {
   });
 }
 
-async function boardUrl(baseUrl, status, cwd) {
-  const targetRepoId = repoIdFromCwd(cwd);
-  const statusRepoId = status.currentRepoId ?? status.repoId;
-
-  if (targetRepoId && statusRepoId === targetRepoId) {
-    return `${baseUrl}/boards/${encodeURIComponent(targetRepoId)}`;
-  }
-
-  const boards = await boardsFor(baseUrl).catch(() => null);
-  const boardList = Array.isArray(boards?.boards) ? boards.boards : null;
-
-  if (targetRepoId) {
-    const hasTargetBoard = boardList?.some((board) => board.repoId === targetRepoId) ?? statusRepoId === targetRepoId;
-    return hasTargetBoard ? `${baseUrl}/boards/${encodeURIComponent(targetRepoId)}` : `${baseUrl}/boards`;
-  }
-
-  if (boardList?.length === 1 && typeof boardList[0]?.repoId === "string") {
-    return `${baseUrl}/boards/${encodeURIComponent(boardList[0].repoId)}`;
-  }
-
-  if (boardList && boardList.length !== 1) return `${baseUrl}/boards`;
-
-  return statusRepoId ? `${baseUrl}/boards/${encodeURIComponent(statusRepoId)}` : `${baseUrl}/boards`;
-}
-
 async function launchBoard(args) {
   const cwd = optionalBoolean(args.demo, "demo") ? (await ensureDemoBoard()).cwd : await cwdFromArgs(args);
   const port = optionalNumber(args.port, "port") ?? 4317;
   if (!Number.isInteger(port) || port <= 0) throw new Error("port must be a positive integer.");
   const baseUrl = `http://127.0.0.1:${port}`;
-  const existingStatus = await statusFor(baseUrl).catch(() => null);
+  const existingStatus = await statusFor(baseUrl).catch(unavailableUnlessTimeout);
   if (existingStatus) {
     const url = await boardUrl(baseUrl, existingStatus, cwd);
     await verifyWebSurface(url);
