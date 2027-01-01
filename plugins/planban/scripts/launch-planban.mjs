@@ -1,13 +1,23 @@
 #!/usr/bin/env node
 import { spawn, spawnSync } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { createConnection } from "node:net";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolvePlanbanRuntime } from "./runtime-root.mjs";
-import { boardUrl, SERVICE_TIMEOUT_EXIT, ServiceTimeout, startupBudget, statusFor, unavailableUnlessTimeout, verifiedWebSurface, verifyWebSurface } from "./local-service.mjs";
+import {
+  boardUrl, isPortOpen, SERVICE_REFUSED_EXIT, SERVICE_TIMEOUT_EXIT, ServiceRefusal, ServiceTimeout, startupBudget,
+  statusFor, unavailableStatus, verifiedWebSurface, verifyWebSurface,
+} from "./local-service.mjs";
 import { ensureRuntimeDependencies } from "./runtime-dependencies.mjs";
+
+// The parent and launcher share an absolute deadline, including spawn time.
+const deadline = Number(process.env.PLANBAN_LAUNCH_DEADLINE_MS ?? Infinity);
+function timeLeft(limit = Infinity) {
+  const ms = Math.min(limit, deadline - Date.now());
+  if (!(ms > 0)) throw new ServiceTimeout("Planban launch timed out. Try again.");
+  return ms;
+}
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const pluginRoot = resolve(scriptDir, "..");
@@ -92,7 +102,7 @@ function launchLogTail(path) {
 }
 
 async function waitForDetachedServer({ baseUrl, child, cwd, logPath, timeoutMs = 15000 }) {
-  const remaining = startupBudget(timeoutMs);
+  const remaining = startupBudget(timeLeft(timeoutMs));
   let healthyChecks = 0;
   let spawnError = null;
   child.once("error", (error) => {
@@ -115,34 +125,22 @@ async function waitForDetachedServer({ baseUrl, child, cwd, logPath, timeoutMs =
       remaining();
       if (++healthyChecks >= 2) return { status, url };
     } catch (error) {
-      if (error instanceof ServiceTimeout) throw error;
+      unavailableStatus(error);
       healthyChecks = 0;
     }
     await new Promise((resolveWait) => setTimeout(resolveWait, Math.min(150, remaining())));
   }
 }
 
-async function isPortOpen(port, timeoutMs = 750) {
-  return await new Promise((resolveProbe) => {
-    const socket = createConnection({ host: "127.0.0.1", port });
-    const finish = (open) => {
-      socket.removeAllListeners();
-      socket.destroy();
-      resolveProbe(open);
-    };
-    socket.setTimeout(timeoutMs);
-    socket.once("connect", () => finish(true));
-    socket.once("timeout", () => finish(false));
-    socket.once("error", () => finish(false));
-  });
-}
-
 function listenerPids(port) {
   if (process.platform === "win32") return [];
   const result = spawnSync("lsof", [`-tiTCP:${port}`, "-sTCP:LISTEN"], {
     encoding: "utf8",
+    timeout: timeLeft(5000),
   });
-  if (result.status !== 0 && !result.stdout.trim()) return [];
+  timeLeft();
+  if (result.error?.code === "ETIMEDOUT") throw new ServiceTimeout("Planban listener lookup timed out. Try again.");
+  if (result.status !== 0) return [];
   return result.stdout
     .split(/\s+/u)
     .map((entry) => Number.parseInt(entry, 10))
@@ -153,6 +151,7 @@ async function terminatePortListeners(port) {
   const pids = listenerPids(port);
   if (pids.length === 0) return false;
   for (const pid of pids) {
+    timeLeft();
     try {
       process.kill(pid, "SIGTERM");
     } catch {
@@ -162,11 +161,12 @@ async function terminatePortListeners(port) {
 
   const started = Date.now();
   while (Date.now() - started < 3000) {
-    if (!await isPortOpen(port, 100)) return true;
-    await new Promise((resolveWait) => setTimeout(resolveWait, 100));
+    if (!await isPortOpen(port, timeLeft(100))) return true;
+    await new Promise((resolveWait) => setTimeout(resolveWait, timeLeft(100)));
   }
 
   for (const pid of pids) {
+    timeLeft();
     try {
       process.kill(pid, "SIGKILL");
     } catch {
@@ -176,8 +176,8 @@ async function terminatePortListeners(port) {
 
   const killStarted = Date.now();
   while (Date.now() - killStarted < 1000) {
-    if (!await isPortOpen(port, 100)) return true;
-    await new Promise((resolveWait) => setTimeout(resolveWait, 100));
+    if (!await isPortOpen(port, timeLeft(100))) return true;
+    await new Promise((resolveWait) => setTimeout(resolveWait, timeLeft(100)));
   }
   return false;
 }
@@ -207,11 +207,13 @@ async function main() {
   if (!existsSync(cliPath)) {
     throw new Error(`Planban CLI not found at ${cliPath}`);
   }
+  timeLeft();
   await ensureRuntimeDependencies(runtimeRoot);
 
   let cwd = resolve(options.cwd);
   if (options.demo) {
     const demo = await new Promise((resolveDemo, rejectDemo) => {
+      timeLeft();
       const child = spawn(process.execPath, [cliPath, "demo", "--output", "json"], {
         cwd: runtimeRoot,
         stdio: ["ignore", "pipe", "pipe"],
@@ -235,10 +237,11 @@ async function main() {
     cwd = demo.cwd;
   }
 
-  const existingStatus = await statusFor(baseUrl).catch(unavailableUnlessTimeout);
+  const existingStatus = await statusFor(baseUrl, timeLeft(5000)).catch(unavailableStatus);
   if (existingStatus) {
-    const url = options.tutorial ? tutorialUrl(baseUrl) : await boardUrl(baseUrl, existingStatus, cwd);
-    if (await verifiedWebSurface(url, 5000)) {
+    const url = options.tutorial ? tutorialUrl(baseUrl) : await boardUrl(baseUrl, existingStatus, cwd, timeLeft(5000));
+    if (await verifiedWebSurface(url, timeLeft(5000))) {
+      timeLeft();
       if (options.open) openUrl(url);
       process.stdout.write(`Planban already running at ${url}\n`);
       return;
@@ -253,18 +256,20 @@ async function main() {
     }
   }
 
-  if (await isPortOpen(options.port)) {
+  if (await isPortOpen(options.port, timeLeft(750))) {
     throw new Error(`Port ${options.port} is in use, but what is listening there did not answer as Planban, so its identity is unverified. It may be a Planban that is busy or stuck. Try again, or choose a different Planban port.`);
   }
 
   const args = [cliPath, "serve", "--cwd", cwd, "--port", String(options.port)];
   if (shouldUseBuiltBundle) args.push("--no-vite");
 
+  timeLeft();
   const logPath = launchLogPath(options.port);
   mkdirSync(dirname(logPath), { recursive: true });
   const logFd = openSync(logPath, "w");
   let child;
   try {
+    timeLeft();
     child = spawn(process.execPath, args, {
       cwd: runtimeRoot,
       detached: true,
@@ -288,6 +293,7 @@ async function main() {
     child.unref();
   }
 
+  timeLeft();
   if (process.env.PLANBAN_RESTART_PID_FILE && child.pid) {
     mkdirSync(dirname(process.env.PLANBAN_RESTART_PID_FILE), { recursive: true });
     writeFileSync(process.env.PLANBAN_RESTART_PID_FILE, String(child.pid), "utf8");
@@ -311,6 +317,6 @@ if (isMainModule()) {
   main().catch((error) => {
     const message = error instanceof Error ? error.message : String(error);
     process.stderr.write(`${message}\n`);
-    process.exitCode = error instanceof ServiceTimeout ? SERVICE_TIMEOUT_EXIT : 1;
+    process.exitCode = error instanceof ServiceTimeout ? SERVICE_TIMEOUT_EXIT : error instanceof ServiceRefusal ? SERVICE_REFUSED_EXIT : 1;
   });
 }

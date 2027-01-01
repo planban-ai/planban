@@ -15,7 +15,7 @@ const health = "/api/boards/sample/health";
 type Mode = "mcp" | "reuse" | "startup" | "mcp-startup" | "codex";
 async function launch(mode: Mode, stall: string, {
   manifest = true, delays = {} as Record<string, number[]>, failures = 0, close = false,
-  httpTimeout = 0, portOpen = false, indexFailure = false,
+  short = false, malformed = false, lookupDelay = 0, httpStatus = 0, portOpen = false, indexFailure = false,
 } = {}) {
   const mcp = mode.startsWith("mcp");
   const startup = mode.endsWith("startup");
@@ -34,7 +34,7 @@ async function launch(mode: Mode, stall: string, {
     }
     const delay = delays[path]?.shift();
     if (delay) {
-      if (!failures) res.write(" ");
+      if (!failures && !httpStatus) res.write(" ");
       await new Promise<void>(resolve => timers.push(setTimeout(resolve, delay)));
     }
     if (path === status && failures > 0) {
@@ -42,8 +42,9 @@ async function launch(mode: Mode, stall: string, {
       if (close) return res.destroy();
       return res.writeHead(503).end();
     }
+    if (malformed && path === list) return res.end("invalid-board-data");
     if (path === stall) {
-      if (httpTimeout) return res.writeHead(httpTimeout).end();
+      if (httpStatus) return res.writeHead(httpStatus).end();
       return res.write(" ");
     }
     if (path === status) return res.end('{"currentRepoId":"other"}');
@@ -63,13 +64,17 @@ async function launch(mode: Mode, stall: string, {
       import { openPlanbanBoardInCodexBrowser } from "./plugins/planban/scripts/codex-fast-open-planban.mjs";
       await openPlanbanBoardInCodexBrowser({
         cwd: process.argv[1], port: Number(process.argv[2]),
+        ${short ? "statusTimeoutMs: 800, launchTimeoutMs: 3500," : ""}
         presentUrl: async ({ url, urlVerified }) => { console.log("present", url, urlVerified); return {}; },
-      });
+      }).catch(error => { console.error(error.message); process.exitCode = 1; });
     `, cwd, String(port)] : mcp ? ["plugins/planban/scripts/start-planban-mcp.mjs"] :
       ["plugins/planban/scripts/launch-planban.mjs", "--cwd", cwd, "--port", String(port)];
     const child = spawn(process.execPath, ["--import", "./tests/fixtures/launcher-processes.mjs", ...args], {
-      env: { ...process.env, TEST_PORT_OPEN: portOpen ? "1" : "", PLANBAN_HOME: join(cwd, "home"), PLANBAN_REPO_ROOT: process.cwd() },
-      timeout: startup ? 20000 : 12000,
+      env: {
+        ...process.env, TEST_PORT_OPEN: portOpen ? "1" : "", TEST_LOOKUP_DELAY: String(lookupDelay),
+        PLANBAN_HOME: join(cwd, "home"), PLANBAN_REPO_ROOT: process.cwd(),
+      },
+      timeout: 22000,
     });
     let output = "";
     child.stdout.on("data", chunk => output += chunk);
@@ -190,11 +195,102 @@ describe("board selection and startup", { concurrency: 8 }, () => {
       assert.match(output, /timed out.*try again/iu);
     });
   }
-  for (const httpTimeout of [408, 504]) {
-    test(`HTTP ${httpTimeout} does not replace a listener`, async () => {
-      const { output } = await launch("reuse", health, { httpTimeout });
+  for (const httpStatus of [408, 504]) {
+    test(`HTTP ${httpStatus} does not replace a listener`, async () => {
+      const { output } = await launch("reuse", health, { httpStatus });
       assert.doesNotMatch(output, /lookup|stop/iu);
       assert.match(output, /timed out.*try again/iu);
     });
+  }
+});
+
+describe("launcher policy", { concurrency: 6 }, () => {
+  for (const short of [true, false]) {
+    for (const path of [status, page, health]) {
+      test(`Codex recovers one slow ${path} read (short=${short})`, async () => {
+        const { output, paths } = await launch("codex", "", { short, delays: { [path]: [short ? 1100 : 1600] } });
+        assert.match(output, /present .*sample true/u);
+        assert.doesNotMatch(output, /lookup|stop|spawn/iu);
+        assert.equal(paths.at(-1), health);
+      });
+    }
+    for (const httpStatus of [401, 429]) {
+      test(`Codex refuses health ${httpStatus} before a restart (short=${short})`, async () => {
+        const { output } = await launch("codex", health, { short, httpStatus, delays: { [health]: [0, 3900] } });
+        assert.doesNotMatch(output, /lookup|stop|spawn|present/iu);
+      });
+    }
+    for (const httpStatus of [401, 429, 503]) {
+      test(`launcher finishes safely after delayed health ${httpStatus} (short=${short})`, async () => {
+        const { output } = await launch("codex", health, { short, failures: 1, httpStatus, delays: { [health]: [3900] } });
+        assert.match(output, /launcher closed/u);
+        assert.doesNotMatch(output, /lookup|stop|spawn|present/iu);
+        if (short) assert.match(output, /timed out.*try again/iu);
+      });
+    }
+  }
+  test("a slow status recheck leaves only the remaining budget for the list", async () => {
+    const { output, paths } = await launch("codex", "", {
+      short: true, delays: { [status]: [1100, 2300], [list]: [700] },
+    });
+    assert.match(output, /timed out/iu);
+    assert.doesNotMatch(output, /lookup|stop|spawn|present|launcher closed/iu);
+    assert.equal(paths.at(-1), list);
+  });
+  test("a timeout followed by a broken page cannot authorize replacement", async () => {
+    const { output } = await launch("codex", page, { short: true, httpStatus: 503, delays: { [page]: [1100] } });
+    assert.match(output, /timed out/iu);
+    assert.doesNotMatch(output, /lookup|stop|spawn|present|launcher closed/iu);
+  });
+  test("the caller deadline leaves a slow new server running", async () => {
+    const { output } = await launch("codex", health, { short: true, failures: 2 });
+    assert.match(output, /spawn/u);
+    assert.match(output, /launcher closed/u);
+    assert.match(output, /timed out/iu);
+    assert.doesNotMatch(output, /lookup|stop|present/iu);
+  });
+  if (process.platform !== "win32") {
+    test("expiry during listener lookup prevents signalling", async () => {
+      const { output } = await launch("codex", page, { short: true, failures: 1, httpStatus: 503, lookupDelay: 3600 });
+      assert.match(output, /lookup lsof/u);
+      assert.match(output, /launcher closed/u);
+      assert.doesNotMatch(output, /stop|spawn|present/iu);
+    });
+    test("expiry during shutdown prevents escalation and restart", async () => {
+      const { output } = await launch("codex", page, {
+        short: true, failures: 1, httpStatus: 503, portOpen: true, delays: { [page]: [1100] },
+      });
+      assert.match(output, /stop 123 SIGTERM/u);
+      assert.match(output, /launcher closed/u);
+      assert.doesNotMatch(output, /SIGKILL|spawn|present/iu);
+    });
+  }
+  test("a slow list cannot lead to a late replacement", async () => {
+    const { output, paths } = await launch("codex", page, {
+      short: true, failures: 1, httpStatus: 503, delays: { [list]: [3700] },
+    });
+    assert.match(output, /launcher closed/u);
+    assert.doesNotMatch(output, /lookup|stop|spawn|present/iu);
+    assert.equal(paths.at(-1), list);
+  });
+  for (const httpStatus of [401, 403, 404, 429, 503]) {
+    test(`board health ${httpStatus} leaves the listener alone`, async () => {
+      const { output } = await launch("reuse", health, { httpStatus });
+      assert.doesNotMatch(output, /lookup|stop|spawn|running at/iu);
+    });
+  }
+  for (const mode of ["reuse", "mcp", "codex", "launcher", "recovery"] as const) {
+    for (const malformed of [true, false]) {
+      test(`${mode} explains a failed list (malformed=${malformed})`, async () => {
+        const recovery = mode === "recovery";
+        const { output, paths } = await launch(mode === "recovery" || mode === "launcher" ? "codex" : mode, list, {
+          malformed, httpStatus: 503, failures: recovery ? 2 : mode === "launcher" ? 1 : 0, portOpen: recovery,
+        });
+        const message = mode === "mcp" ? JSON.parse(output).error.message : output.trim().split("\n").at(-1);
+        assert.equal(message, "Planban could not load the board list. Try again.");
+        assert.doesNotMatch(output, /invalid-board-data|Unexpected token|HTTP 503|lookup|stop|present|running at/iu);
+        assert.equal(paths.at(-1), list);
+      });
+    }
   }
 });

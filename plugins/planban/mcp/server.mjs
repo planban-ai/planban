@@ -1,11 +1,13 @@
 import { spawn } from "node:child_process";
 import readline from "node:readline";
 import { existsSync } from "node:fs";
-import { createConnection } from "node:net";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { resolvePlanbanRuntime } from "../scripts/runtime-root.mjs";
-import { boardUrl, repoIdFromCwd, ServiceTimeout, startupBudget, statusFor, unavailableUnlessTimeout, verifyWebSurface } from "../scripts/local-service.mjs";
+import {
+  boardUrl, isPortOpen, repoIdFromCwd, startupBudget,
+  statusFor, unavailableStatus, verifyWebSurface,
+} from "../scripts/local-service.mjs";
 import { planbanActivityBaseUrl, startPlanbanMcpActivity } from "./activity.mjs";
 
 const PLUGIN_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -362,25 +364,10 @@ async function waitForStatus(baseUrl, remaining) {
     try {
       return await statusFor(baseUrl, remaining());
     } catch (error) {
-      if (error instanceof ServiceTimeout) throw error;
+      unavailableStatus(error);
       await new Promise((resolveWait) => setTimeout(resolveWait, Math.min(250, remaining())));
     }
   }
-}
-
-async function isPortOpen(port, timeoutMs = 750) {
-  return await new Promise((resolveProbe) => {
-    const socket = createConnection({ host: "127.0.0.1", port });
-    const finish = (open) => {
-      socket.removeAllListeners();
-      socket.destroy();
-      resolveProbe(open);
-    };
-    socket.setTimeout(timeoutMs);
-    socket.once("connect", () => finish(true));
-    socket.once("timeout", () => finish(false));
-    socket.once("error", () => finish(false));
-  });
 }
 
 async function launchBoard(args) {
@@ -388,7 +375,7 @@ async function launchBoard(args) {
   const port = optionalNumber(args.port, "port") ?? 4317;
   if (!Number.isInteger(port) || port <= 0) throw new Error("port must be a positive integer.");
   const baseUrl = `http://127.0.0.1:${port}`;
-  const existingStatus = await statusFor(baseUrl).catch(unavailableUnlessTimeout);
+  const existingStatus = await statusFor(baseUrl).catch(unavailableStatus);
   if (existingStatus) {
     const url = await boardUrl(baseUrl, existingStatus, cwd);
     await verifyWebSurface(url);

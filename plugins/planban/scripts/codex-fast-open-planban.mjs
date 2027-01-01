@@ -2,12 +2,15 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { resolvePlanbanRuntime } from "./runtime-root.mjs";
-import { boardUrl, SERVICE_TIMEOUT_EXIT, ServiceTimeout, statusFor, unavailableUnlessTimeout, verifiedWebSurface } from "./local-service.mjs";
-export { verifiedWebSurface };
+import {
+  boardUrl, SERVICE_REFUSED_EXIT, SERVICE_TIMEOUT_EXIT, ServiceRefusal, ServiceTimeout,
+  statusFor, unavailableStatus, verifiedWebSurface,
+} from "./local-service.mjs";
 import { fileURLToPath } from "node:url";
 import { performance } from "node:perf_hooks";
 import { openUrlInCodexBrowser } from "./codex-browser-adapter.mjs";
 
+export { verifiedWebSurface };
 export { openUrlInCodexBrowser } from "./codex-browser-adapter.mjs";
 
 const realProcess = globalThis.process;
@@ -41,9 +44,10 @@ function processEnv() {
 function runTimed(command, args, options = {}) {
   return new Promise((resolveRun) => {
     const started = performance.now();
+    const deadline = Date.now() + options.timeoutMs;
     const child = spawn(command, args, {
       cwd: options.cwd ?? resolveRuntimeRoot(),
-      env: { ...processEnv(), ...(options.env ?? {}) },
+      env: { ...processEnv(), ...(options.env ?? {}), PLANBAN_LAUNCH_DEADLINE_MS: String(deadline) },
       stdio: ["ignore", "pipe", "pipe"],
     });
     let stdout = "";
@@ -68,7 +72,7 @@ function runTimed(command, args, options = {}) {
         child.stdout.unref();
         child.stderr.unref();
         finish({ ok: false, exitCode: SERVICE_TIMEOUT_EXIT, error: "Planban launch timed out. Try again." });
-      }, options.timeoutMs)
+      }, Math.max(0, deadline - Date.now()))
       : null;
 
     child.stdout.setEncoding("utf8");
@@ -97,13 +101,13 @@ function extractFirstUrl(stdout) {
   return match?.[0] ?? null;
 }
 
-async function runningPlanbanUrl({ cwd, port = 4317, tutorial = false, demo = false, statusTimeoutMs = 1200 }) {
+async function runningPlanbanUrl({ cwd, port, tutorial, demo, read }) {
   if (demo) return null;
   const resolvedCwd = resolve(cwd ?? processEnv().PWD ?? ".");
   const baseUrl = `http://127.0.0.1:${port}`;
-  const status = await statusFor(baseUrl, statusTimeoutMs).catch(unavailableUnlessTimeout);
+  const status = await read(ms => statusFor(baseUrl, ms).catch(unavailableStatus));
   if (!status) return null;
-  return tutorial ? `${baseUrl}/tutorial?mode=first-run` : await boardUrl(baseUrl, status, resolvedCwd, statusTimeoutMs);
+  return tutorial ? `${baseUrl}/tutorial?mode=first-run` : await read(ms => boardUrl(baseUrl, status, resolvedCwd, ms), false);
 }
 
 function launchFailureMessage(launch) {
@@ -128,8 +132,28 @@ export async function resolvePlanbanBoard({
   launchTimeoutMs = 15000,
 }) {
   const started = performance.now();
-  const existingUrl = await runningPlanbanUrl({ cwd, port, tutorial, demo, statusTimeoutMs });
-  if (existingUrl && await verifiedWebSurface(existingUrl, statusTimeoutMs)) {
+  // Retry only the same status or web check. Once a check times out this
+  // open is read-only, even if the next response looks like an old server.
+  let slow = null;
+  const timeLeft = (limit) => {
+    if (!slow) return limit;
+    const left = Math.floor(launchTimeoutMs - (performance.now() - started));
+    if (left <= 0) throw slow;
+    return Math.min(limit, left);
+  };
+  const read = async (check, retry = true) => {
+    try {
+      return await check(timeLeft(statusTimeoutMs));
+    } catch (error) {
+      if (!retry || !(error instanceof ServiceTimeout) || slow) throw error;
+      slow = error;
+      return await check(timeLeft(5000));
+    }
+  };
+  const runningUrl = () => runningPlanbanUrl({ cwd, port, tutorial, demo, read });
+  const verified = url => read(ms => verifiedWebSurface(url, ms));
+  const existingUrl = await runningUrl();
+  if (existingUrl && await verified(existingUrl)) {
     return {
       launch: {
         ok: true,
@@ -147,6 +171,7 @@ export async function resolvePlanbanBoard({
     };
   }
 
+  if (slow) throw slow;
   const runtimeRoot = resolveRuntimeRoot();
   const launchScriptCandidates = [
     resolve(runtimeRoot, "plugins/planban/scripts/launch-planban.mjs"),
@@ -167,10 +192,11 @@ export async function resolvePlanbanBoard({
     timeoutMs: launchTimeoutMs,
   });
   if (launch.exitCode === SERVICE_TIMEOUT_EXIT) throw new ServiceTimeout(launch.error);
+  if (launch.exitCode === SERVICE_REFUSED_EXIT) throw new ServiceRefusal(launch.error);
   const url = launch.ok ? extractFirstUrl(launch.stdout) : null;
   if (!launch.ok || !url) {
-    const recoveredUrl = await runningPlanbanUrl({ cwd, port, tutorial, demo, statusTimeoutMs });
-    if (recoveredUrl && await verifiedWebSurface(recoveredUrl, statusTimeoutMs)) {
+    const recoveredUrl = await runningUrl();
+    if (recoveredUrl && await verified(recoveredUrl)) {
       return {
         launch: {
           ...launch,
@@ -185,7 +211,7 @@ export async function resolvePlanbanBoard({
     }
     throw new Error(launchFailureMessage(launch));
   }
-  if (!await verifiedWebSurface(url, statusTimeoutMs)) {
+  if (!await verified(url)) {
     throw new Error(`Planban resolved ${url}, but the board web surface did not pass health verification`);
   }
   return {
